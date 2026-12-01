@@ -6,6 +6,37 @@
 
 ---
 
+## 在线宣传片 & 交互体验
+
+点击下方链接即可在浏览器中直接打开 **InkBuddy 交互宣传片 & 真实比例 Kobo 模拟器**（支持自动播放 6 幕宣传片，也可直接点击屏幕内的木鱼、宠物切换、QWERTY 键盘与健康打卡圆点）：
+
+- 🌐 **网页在线交互（即点即开）**：[点击进入 InkBuddy 交互宣传片](https://htmlpreview.github.io/?https://github.com/THE-XSX/InkBuddy/blob/main/docs/index.html)
+- 📄 **GitHub Pages 地址**（在仓库 `Settings → Pages` 选择 `main` 分支 `/docs` 目录后生效）：[https://the-xsx.github.io/InkBuddy/](https://the-xsx.github.io/InkBuddy/)
+- 💻 **本地打开**：克隆仓库后直接双击打开 [docs/index.html](docs/index.html)
+
+---
+
+## 界面示意图
+
+以下截图均为项目内置渲染引擎实机渲染输出（`758×1024` 灰度 PNG）：
+
+| 今日天气看板 | 墨捏牛 · 下班倒计时 | 实时薪资主角视图 |
+| :---: | :---: | :---: |
+| <img src="docs/images/1_dashboard.png" width="230" alt="天气看板" /> | <img src="docs/images/8_clock_work_knock.png" width="230" alt="牛马模式倒计时" /> | <img src="docs/images/14_v2_salary_hero.png" width="230" alt="实时薪资主角" /> |
+| **水豚桌宠 · 敲木鱼** | **暗语防社死健康提醒** | **准点下班庆祝战报** |
+| <img src="docs/images/13_clock_capybara.png" width="230" alt="水豚桌宠" /> | <img src="docs/images/16_v2_fullscreen_kegel_stealth.png" width="230" alt="暗语健康提醒" /> | <img src="docs/images/17_v2_offwork_celebrate.png" width="230" alt="下班庆祝界面" /> |
+
+<details>
+<summary>查看更多界面（城市搜索、小猫桌宠、设置面板）</summary>
+
+| 城市检索（QWERTY 键盘） | 小猫桌宠模式 | 牛马模式设置面板 |
+| :---: | :---: | :---: |
+| <img src="docs/images/4_edit_search.png" width="230" alt="城市搜索" /> | <img src="docs/images/9_clock_work_idle_cat.png" width="230" alt="小猫桌宠" /> | <img src="docs/images/10_work_settings_schedule.png" width="230" alt="牛马设置" /> |
+
+</details>
+
+---
+
 ## 功能特性
 
 - **墨水屏天气看板**
@@ -37,7 +68,10 @@
 ├── Cargo.toml             # Rust 依赖与体积优化发布配置
 ├── Cargo.lock             # 锁定依赖版本
 ├── weather_mode.sh        # Kobo 设备端启动与退出恢复脚本（暂停/重启 Nickel）
-├── ui_preview.html        # 浏览器端 UI 布局与视觉调优预览页
+├── ui_preview.html        # 早期浏览器端 UI 布局与视觉调优预览页
+├── docs/
+│   ├── index.html         # 交互式产品宣传片 & Kobo 模拟器网页（支持 GitHub Pages）
+│   └── images/            # README 展示用实机渲染示意图
 └── src/
     ├── main.rs            # 主事件循环、界面状态机与 CLI 工具入口
     ├── weather.rs         # 天气/定位 API 请求、配置持久化与本地城市检索

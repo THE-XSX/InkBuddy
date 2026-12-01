@@ -1,0 +1,1831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>InkBuddy · 墨捏牛 — Kobo 墨水屏桌面天气时钟与木鱼桌宠伴侣</title>
+<style>
+  :root {
+    --bg: #eceae3;
+    --bg-card: #f7f6f2;
+    --ink: #0a0a0a;
+    --ink-sub: #2d2d2d;
+    --ink-muted: #595959;
+    --ink-disabled: #989898;
+    --line: #d4d1c9;
+    --line-strong: #1a1a1a;
+    --paper: #ffffff;
+    --surface: #f2f2f2;
+    --surface-key: #dadada;
+    --surface-tray: #eaeaea;
+    --bezel: #1c1d1f;
+    --font-sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+
+  /* ==================== 顶部导航与宣传片控制栏 ==================== */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(236, 234, 227, 0.92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .brand-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    background: var(--ink);
+    color: var(--paper);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 16px;
+    letter-spacing: -0.02em;
+  }
+
+  .brand-text h1 {
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1.2;
+  }
+
+  .brand-text p {
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .pill-btn {
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 99px;
+    border: 1px solid var(--line-strong);
+    background: var(--paper);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    text-decoration: none;
+    transition: transform 0.12s, background 0.15s, color 0.15s;
+  }
+
+  .pill-btn:hover { transform: translateY(-1px); }
+  .pill-btn.primary {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  /* ==================== 主双栏舞台 ==================== */
+  .layout {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 26px 24px 48px;
+    display: grid;
+    grid-template-columns: minmax(340px, 1.02fr) auto;
+    gap: 36px;
+    align-items: start;
+  }
+
+  @media (max-width: 980px) {
+    .layout {
+      grid-template-columns: 1fr;
+      justify-items: center;
+      gap: 24px;
+    }
+    .story-col { width: 100%; max-width: 640px; }
+  }
+
+  /* 左侧宣传片叙事与章节控制台 */
+  .story-col {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .hero-card {
+    background: var(--bg-card);
+    border: 1.5px solid var(--line-strong);
+    border-radius: 16px;
+    padding: 22px 24px;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-sub);
+    margin-bottom: 10px;
+  }
+
+  .eyebrow-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+
+  .hero-card h2 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.25;
+    margin-bottom: 10px;
+  }
+
+  .hero-card .lead {
+    font-size: 15px;
+    color: var(--ink-sub);
+    margin-bottom: 16px;
+  }
+
+  .spec-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .spec-tag {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    color: var(--ink-sub);
+  }
+
+  /* 宣传片播放器卡片 */
+  .promo-player {
+    background: var(--paper);
+    border: 1.5px solid var(--line-strong);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+
+  .promo-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--bg-card);
+  }
+
+  .promo-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 800;
+  }
+
+  .promo-progress-track {
+    height: 3px;
+    background: var(--line);
+    width: 100%;
+  }
+
+  .promo-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--ink);
+    transition: width 0.2s linear;
+  }
+
+  .chapters {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .chapter-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 14px 18px;
+    border: none;
+    border-bottom: 1px solid var(--line);
+    background: var(--paper);
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 0.14s;
+  }
+
+  .chapter-item:last-child { border-bottom: none; }
+  .chapter-item:hover { background: #f6f6f3; }
+
+  .chapter-item.active {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .chapter-num {
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid currentColor;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 2px;
+  }
+
+  .chapter-body h3 {
+    font-size: 15px;
+    font-weight: 800;
+    margin-bottom: 2px;
+  }
+
+  .chapter-body p {
+    font-size: 13px;
+    opacity: 0.78;
+    line-height: 1.45;
+  }
+
+  .hint-box {
+    background: var(--bg-card);
+    border: 1px dashed var(--line-strong);
+    border-radius: 12px;
+    padding: 14px 18px;
+    font-size: 13px;
+    color: var(--ink-sub);
+  }
+
+  .hint-box strong { color: var(--ink); }
+
+  /* ==================== 右侧 Kobo 实体模拟器 ==================== */
+  .device-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .device-frame {
+    background: var(--bezel);
+    padding: 20px 20px 34px;
+    border-radius: 28px;
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.24), inset 0 1px 1px rgba(255, 255, 255, 0.15);
+    position: relative;
+  }
+
+  .device-inner-lip {
+    background: #111;
+    padding: 4px;
+    border-radius: 8px;
+  }
+
+  .device-brand {
+    text-align: center;
+    color: #9b9ea4;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    margin-top: 14px;
+    text-transform: uppercase;
+  }
+
+  .screen-viewport {
+    width: 470px;
+    height: 635px;
+    overflow: hidden;
+    position: relative;
+    border-radius: 4px;
+    background: var(--paper);
+  }
+
+  @media (max-width: 540px) {
+    .screen-viewport {
+      width: 340px;
+      height: 459px;
+    }
+  }
+
+  /* 内部严格按 758x1024 原生比例渲染再缩放 */
+  .eink-screen {
+    width: 758px;
+    height: 1024px;
+    transform-origin: top left;
+    background: var(--paper);
+    color: var(--ink);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    filter: grayscale(100%) contrast(1.06);
+  }
+
+  .eink-screen.flashing {
+    filter: invert(1) grayscale(100%);
+  }
+
+  .eink-screen.dark-screen {
+    background: #000000;
+    color: #ffffff;
+  }
+
+  .screen-caption {
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-weight: 700;
+    text-align: center;
+  }
+
+  /* ==================== Kobo 内部页面通用样式 (758x1024) ==================== */
+  .page {
+    display: none;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    padding: 16px 22px 24px;
+    position: relative;
+  }
+  .page.active { display: flex; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    font-family: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    border: none;
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    height: 56px;
+    font-size: 24px;
+  }
+  .btn:active { background: var(--ink); color: var(--paper); }
+  .btn-primary { background: var(--ink); color: var(--paper); }
+
+  /* ---------- 页面 1：天气看板 ---------- */
+  .weather-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding-bottom: 12px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .city-row { display: flex; align-items: center; gap: 14px; }
+  .city-name { font-size: 42px; font-weight: 800; line-height: 1.1; }
+  .city-switch-btn {
+    height: 40px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 20px;
+    background: var(--surface);
+    font-family: inherit;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .city-switch-btn:hover { background: var(--surface-key); }
+  .date-meta { margin-top: 8px; font-size: 22px; font-weight: 700; color: var(--ink-sub); }
+  .status-right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+  .battery-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; }
+  .update-time { font-size: 21px; font-weight: 700; color: var(--ink-sub); }
+
+  .hero-block {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 2px;
+  }
+  .hero-left { display: flex; align-items: center; gap: 22px; }
+  .temp-huge { display: flex; align-items: flex-start; line-height: 0.9; }
+  .temp-val { font-size: 118px; font-weight: 800; letter-spacing: -0.04em; }
+  .temp-unit { font-size: 42px; font-weight: 700; margin-top: 8px; }
+  .hero-details {
+    border-left: 2px solid var(--ink);
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .hero-cond { font-size: 32px; font-weight: 800; line-height: 1.1; }
+  .hero-stat { font-size: 21px; font-weight: 700; color: var(--ink-sub); }
+
+  .metrics-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: var(--surface);
+    border-radius: 12px;
+    padding: 14px 8px;
+    margin-bottom: 18px;
+  }
+  .metric-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 0 12px;
+    border-right: 1px solid #d4d4d4;
+    gap: 8px;
+  }
+  .metric-cell:last-child { border-right: none; }
+  .metric-label { font-size: 17px; font-weight: 700; color: var(--ink-sub); display: flex; align-items: center; gap: 5px; }
+  .metric-value { font-size: 25px; font-weight: 800; }
+  .metric-value.compact { font-size: 20px; }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .section-title { font-size: 24px; font-weight: 800; }
+  .section-sub { font-size: 19px; font-weight: 700; color: var(--ink-sub); display: inline-flex; gap: 16px; }
+  .chart-box {
+    background: #f6f6f6;
+    border-radius: 12px;
+    padding: 10px 8px 6px;
+    margin-bottom: 18px;
+  }
+
+  .forecast-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+  }
+  .day-card {
+    background: #f6f6f6;
+    border-radius: 10px;
+    padding: 12px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .day-card.today { background: var(--paper); border: 2px solid var(--ink); padding: 10px 6px; }
+  .day-head { width: 100%; display: flex; justify-content: space-between; font-size: 18px; font-weight: 800; padding: 0 2px; }
+  .day-date { font-size: 16px; font-weight: 700; color: var(--ink-sub); }
+  .day-temps { font-size: 21px; font-weight: 800; }
+  .day-temps .low { font-weight: 700; color: var(--ink-sub); }
+
+  .footer-bar {
+    margin-top: auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 14px;
+    padding-top: 12px;
+  }
+
+  /* ---------- 页面 2：墨捏牛桌面时钟 ---------- */
+  .clock-topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 0 12px;
+    font-size: 22px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .clock-hero-box {
+    border-radius: 16px;
+    padding: 12px 10px 10px;
+    text-align: center;
+    cursor: pointer;
+  }
+  .clock-hero-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .badge-dark {
+    background: var(--ink);
+    color: var(--paper);
+    font-size: 20px;
+    font-weight: 800;
+    padding: 6px 16px;
+    border-radius: 99px;
+  }
+  .hero-switch-hint {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+  .hero-kicker {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--ink-sub);
+    margin-bottom: 6px;
+  }
+  .hero-main-val {
+    font-size: 112px;
+    font-weight: 900;
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+    margin-bottom: 16px;
+  }
+  .progress-bar-wrap {
+    height: 36px;
+    border-radius: 10px;
+    border: 2px solid var(--ink);
+    background: var(--paper);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    font-size: 18px;
+    font-weight: 800;
+    margin-bottom: 14px;
+  }
+  .progress-bar-fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 66%;
+    background: var(--ink);
+    z-index: 0;
+  }
+  .progress-bar-wrap span { position: relative; z-index: 1; }
+  .progress-left-txt { color: var(--paper); }
+  .progress-right-txt { color: var(--ink); }
+
+  .sub-hero-card {
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    background: var(--surface);
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+  }
+  .sub-hero-title { font-size: 24px; font-weight: 800; }
+  .sub-hero-sub { font-size: 18px; font-weight: 700; color: var(--ink-sub); margin-top: 4px; }
+  .sub-hero-val { font-size: 42px; font-weight: 900; }
+
+  .reminder-strip {
+    margin-top: 12px;
+    background: var(--surface);
+    border-radius: 12px;
+    padding: 8px 10px 8px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .reminder-text { font-size: 19px; font-weight: 700; cursor: pointer; }
+  .reminder-btn {
+    border: none;
+    border-radius: 10px;
+    background: var(--ink);
+    color: var(--paper);
+    padding: 10px 14px;
+    font-size: 18px;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pet-stage {
+    margin-top: 12px;
+    border: 1.5px solid #c6c6c6;
+    border-radius: 16px;
+    padding: 14px 18px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    cursor: pointer;
+    background: var(--paper);
+  }
+  .pet-stage-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .pet-switcher { display: flex; align-items: center; gap: 8px; }
+  .pet-chip {
+    border: 1.5px solid var(--ink);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-size: 18px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .pet-chip.active { background: var(--ink); color: var(--paper); }
+  .knock-bubble {
+    background: var(--ink);
+    color: var(--paper);
+    padding: 8px 18px;
+    border-radius: 99px;
+    font-size: 21px;
+    font-weight: 800;
+    transition: transform 0.14s ease;
+  }
+  .knock-bubble.pop { transform: translateY(-6px) scale(1.06); }
+  .pet-canvas-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .pet-stage-bottom {
+    border-top: 1px solid #d4d4d4;
+    padding-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .stat-pills { display: flex; gap: 8px; }
+  .stat-pill {
+    background: var(--surface);
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-size: 18px;
+    font-weight: 800;
+  }
+  .knock-total { font-size: 18px; font-weight: 700; color: var(--ink-sub); }
+
+  .clock-footer {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: 210px 1fr 210px;
+    gap: 14px;
+  }
+
+  /* ---------- 页面 3：城市搜索 ---------- */
+  .edit-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 12px;
+    border-bottom: 2px solid var(--ink);
+    margin-bottom: 16px;
+  }
+  .edit-title { font-size: 32px; font-weight: 800; }
+  .seg-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    background: var(--surface);
+    padding: 6px;
+    border-radius: 12px;
+    margin-bottom: 14px;
+  }
+  .seg-tab {
+    height: 50px;
+    border: none;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 22px;
+    font-weight: 800;
+    cursor: pointer;
+    background: transparent;
+    color: var(--ink-sub);
+  }
+  .seg-tab.active { background: var(--ink); color: var(--paper); }
+  .search-box {
+    height: 60px;
+    border: 2.5px solid var(--ink);
+    border-radius: 12px;
+    padding: 0 12px 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .search-txt { font-size: 27px; font-weight: 800; }
+  .search-txt.placeholder { color: var(--ink-disabled); font-weight: 700; font-size: 22px; }
+  .results-list { flex: 1; display: flex; flex-direction: column; }
+  .result-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 15px 4px;
+    border: none;
+    border-bottom: 1px solid #d4d4d4;
+    background: transparent;
+    font-family: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+  .result-row:hover { background: var(--surface); }
+  .hot-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .hot-chip {
+    height: 56px;
+    border: none;
+    border-radius: 10px;
+    background: var(--surface);
+    font-family: inherit;
+    font-size: 22px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .hot-chip.selected { background: var(--ink); color: var(--paper); }
+  .kb-tray {
+    margin: auto -22px -24px;
+    padding: 14px 18px 20px;
+    background: var(--surface-tray);
+    border-top: 1.5px solid #ccc;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .kb-row { display: flex; gap: 7px; }
+  .kb-row.r2 { padding: 0 26px; }
+  .kb-key {
+    flex: 1;
+    height: 58px;
+    border: none;
+    border-radius: 8px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 26px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .kb-key:active { background: var(--ink); color: var(--paper); }
+  .kb-key.fn { background: var(--surface-key); font-size: 22px; }
+  .kb-key.dark { background: var(--ink); color: var(--paper); font-size: 22px; }
+
+  /* ---------- 页面 4：全屏健康提醒（反白黑底） ---------- */
+  .fs-page {
+    background: #000000;
+    color: #ffffff;
+    justify-content: space-between;
+  }
+  .fs-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #3a3a3a;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .fs-timer-pill {
+    border: 1.5px solid #ffffff;
+    border-radius: 99px;
+    padding: 6px 16px;
+    font-size: 19px;
+  }
+  .fs-center {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 24px;
+    padding: 20px;
+  }
+  .fs-title { font-size: 54px; font-weight: 900; line-height: 1.25; }
+  .fs-sub { font-size: 25px; color: #d6d6d6; max-width: 580px; }
+  .dots-capsule {
+    border: 2px solid #ffffff;
+    border-radius: 99px;
+    padding: 16px 26px;
+    display: flex;
+    gap: 18px;
+  }
+  .dot-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2.5px solid #ffffff;
+    background: transparent;
+    cursor: pointer;
+    padding: 0;
+  }
+  .dot-btn.filled { background: #ffffff; }
+  .fs-actions { display: flex; flex-direction: column; gap: 14px; }
+  .fs-main-btn {
+    height: 76px;
+    border: none;
+    border-radius: 16px;
+    background: #ffffff;
+    color: #000000;
+    font-family: inherit;
+    font-size: 28px;
+    font-weight: 900;
+    cursor: pointer;
+  }
+  .fs-sub-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .fs-sec-btn {
+    height: 54px;
+    border: 1.5px solid #ffffff;
+    border-radius: 99px;
+    background: transparent;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 21px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  /* ---------- 页面 5：下班庆祝 ---------- */
+  .offwork-card {
+    border: 2px solid #ffffff;
+    border-radius: 16px;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 22px 12px;
+  }
+  .offwork-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    border-right: 1px solid #444;
+  }
+  .offwork-stat:last-child { border-right: none; }
+  .offwork-k { font-size: 19px; color: #bdbdbd; }
+  .offwork-v { font-size: 36px; font-weight: 900; }
+
+  /* ---------- 屏内 Toast ---------- */
+  .screen-toast {
+    position: absolute;
+    left: 50%;
+    bottom: 92px;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 11px 24px;
+    border-radius: 99px;
+    font-size: 20px;
+    font-weight: 700;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s;
+    white-space: nowrap;
+    z-index: 20;
+  }
+  .screen-toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">牛</div>
+    <div class="brand-text">
+      <h1>InkBuddy · 墨捏牛</h1>
+      <p>Kobo 墨水屏桌面天气时钟与木鱼桌宠伴侣 · 在线交互宣传片</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button class="pill-btn primary" id="btn-play-promo" onclick="togglePromo()">
+      <span id="promo-btn-icon">▶</span>
+      <span id="promo-btn-label">自动播放宣传片</span>
+    </button>
+    <a class="pill-btn" href="https://github.com/THE-XSX/InkBuddy" target="_blank" rel="noopener">GitHub 仓库</a>
+    <a class="pill-btn" href="https://github.com/THE-XSX/InkBuddy/releases" target="_blank" rel="noopener">下载 KoboRoot.tgz</a>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左侧：宣传片脚本与互动章节 -->
+  <section class="story-col">
+    <div class="hero-card">
+      <div class="eyebrow"><span class="eyebrow-dot"></span> PURE RUST · KOBO E-INK · GPL-3.0</div>
+      <h2>把闲置 Kobo 变成工位上的高对比墨水屏天气站与「墨捏牛」桌面伴侣</h2>
+      <p class="lead">
+        纯 Rust 渲染直写 <code>/dev/fb0</code>，结合 <code>fbink</code> 局部刷新去残影。既能看天气、做桌面时钟，也能敲电子木鱼攒日薪、下班倒计时，还有防社死健康提醒。
+      </p>
+      <div class="spec-row">
+        <span class="spec-tag">758×1024 墨水屏直绘</span>
+        <span class="spec-tag">3 款手绘桌宠</span>
+        <span class="spec-tag">24h 趋势 + 5 日预报</span>
+        <span class="spec-tag">全国县市拼音检索</span>
+        <span class="spec-tag">防社死暗语提醒</span>
+      </div>
+    </div>
+
+    <div class="promo-player">
+      <div class="promo-head">
+        <div class="promo-status">
+          <span id="promo-status-text">交互导览 · 点击章节或直接点击右侧设备屏幕体验</span>
+        </div>
+        <button class="pill-btn" onclick="nextChapter()">下一幕 →</button>
+      </div>
+      <div class="promo-progress-track">
+        <div class="promo-progress-fill" id="promo-progress"></div>
+      </div>
+      <div class="chapters" id="chapter-list">
+        <button class="chapter-item active" data-ch="0" onclick="selectChapter(0, true)">
+          <span class="chapter-num">01</span>
+          <div class="chapter-body">
+            <h3>墨水屏天气看板 · 极简高对比</h3>
+            <p>实时温湿度、风速、UV、日出日落，24 小时趋势图与 5 日预报一目了然。点击底部「刷新天气」可体验 E-Ink 全刷效果。</p>
+          </div>
+        </button>
+        <button class="chapter-item" data-ch="1" onclick="selectChapter(1, true)">
+          <span class="chapter-num">02</span>
+          <div class="chapter-body">
+            <h3>墨捏牛 · 下班倒计时 + 手敲木鱼桌宠</h3>
+            <p>支持牛马、小猫、水豚 3 种桌宠！在右侧屏幕里直接点击木鱼或切换宠物，每敲一下实时涨功德与日薪。</p>
+          </div>
+        </button>
+        <button class="chapter-item" data-ch="2" onclick="selectChapter(2, true)">
+          <span class="chapter-num">03</span>
+          <div class="chapter-body">
+            <h3>实时薪资主角 · 每一秒都在入账</h3>
+            <p>点击时钟上方的主视觉区域，可在「下班倒计时」与「今日已赚实时日薪」之间无缝切换。</p>
+          </div>
+        </button>
+        <button class="chapter-item" data-ch="3" onclick="selectChapter(3, true)">
+          <span class="chapter-num">04</span>
+          <div class="chapter-body">
+            <h3>城市定位与触控 QWERTY 检索</h3>
+            <p>支持 IP 自动定位、20 个热门城市以及全国省市县拼音搜索。在右侧屏幕可以直接敲虚拟键盘搜 “Cheng” 或 “Sixian”。</p>
+          </div>
+        </button>
+        <button class="chapter-item" data-ch="4" onclick="selectChapter(4, true)">
+          <span class="chapter-num">05</span>
+          <div class="chapter-body">
+            <h3>全屏健康提醒 · 职场暗语防社死</h3>
+            <p>提肛、起来走走、喝水、远眺定时强提醒。点击屏幕底部的「暗语防社死」可秒切体面文案，并点击圆点记录 10 次打卡。</p>
+          </div>
+        </button>
+        <button class="chapter-item" data-ch="5" onclick="selectChapter(5, true)">
+          <span class="chapter-num">06</span>
+          <div class="chapter-body">
+            <h3>准点下班战报 · 今日搬砖结束，快跑！</h3>
+            <p>到点自动弹出全屏下班庆祝画面，汇总今日入账、累计敲木鱼与健康打卡成果。</p>
+          </div>
+        </button>
+      </div>
+    </div>
+
+    <div class="hint-box">
+      <strong>提示：</strong>右侧不是静态截图，而是一台<strong>可真实交互的 Kobo 模拟器</strong>——你可以直接点击屏幕内的「切换城市」「敲木鱼」「切换宠物」「点亮打卡圆点」或「QWERTY 键盘」来体验真实界面流程。
+    </div>
+  </section>
+
+  <!-- 右侧：真实比例 Kobo 交互模拟器 -->
+  <section class="device-col">
+    <div class="device-frame">
+      <div class="device-inner-lip">
+        <div class="screen-viewport" id="viewport">
+          <div class="eink-screen" id="eink-screen">
+
+            <!-- ========== 屏幕 1：天气看板 ========== -->
+            <div class="page active" id="scr-weather">
+              <header class="weather-header">
+                <div>
+                  <div class="city-row">
+                    <span class="city-name" id="w-city">佛山市</span>
+                    <button class="city-switch-btn" onclick="goScreen('city')">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>
+                      切换城市
+                    </button>
+                  </div>
+                  <div class="date-meta" id="w-meta">11月30日 周一  ·  IP 自动</div>
+                </div>
+                <div class="status-right">
+                  <div class="battery-pill">
+                    <svg width="32" height="17" viewBox="0 0 32 17" fill="none">
+                      <rect x="1.5" y="1.5" width="25" height="14" rx="2.5" stroke="#000" stroke-width="2.2"/>
+                      <rect x="4.5" y="4.5" width="16" height="8" rx="1" fill="#000"/>
+                      <path d="M29 5.5v6" stroke="#000" stroke-width="2.4" stroke-linecap="round"/>
+                    </svg>
+                    <span>78%</span>
+                  </div>
+                  <div class="update-time" id="w-upd">更新 17:51</div>
+                </div>
+              </header>
+
+              <div class="hero-block">
+                <div class="hero-left">
+                  <div class="temp-huge">
+                    <span class="temp-val" id="w-temp">17</span>
+                    <span class="temp-unit">°C</span>
+                  </div>
+                  <div class="hero-details">
+                    <div class="hero-cond" id="w-cond">阴天</div>
+                    <div class="hero-stat" id="w-feels">体感 16°</div>
+                    <div class="hero-stat" id="w-range">最高 19° / 最低 12°</div>
+                  </div>
+                </div>
+                <svg width="118" height="90" viewBox="0 0 98 76" fill="none" stroke="#000" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M26 62h47a15 15 0 0 0 2.5-29.8A22 22 0 0 0 33 27.5a18 18 0 0 0-7 34.5Z"/>
+                </svg>
+              </div>
+
+              <div class="metrics-strip">
+                <div class="metric-cell">
+                  <span class="metric-label">相对湿度</span>
+                  <span class="metric-value">64%</span>
+                </div>
+                <div class="metric-cell">
+                  <span class="metric-label">风速</span>
+                  <span class="metric-value">5 km/h</span>
+                </div>
+                <div class="metric-cell">
+                  <span class="metric-label">降水/UV</span>
+                  <span class="metric-value compact">67% · 5.8</span>
+                </div>
+                <div class="metric-cell">
+                  <span class="metric-label">日出日落</span>
+                  <span class="metric-value compact">06:48-17:41</span>
+                </div>
+              </div>
+
+              <div class="section-head">
+                <span class="section-title">未来 24 小时趋势</span>
+                <span class="section-sub">― 气温 &nbsp; ▤ 降水概率</span>
+              </div>
+              <div class="chart-box">
+                <svg id="trend-svg" viewBox="0 0 700 202" width="100%" height="202"></svg>
+              </div>
+
+              <div class="section-head">
+                <span class="section-title">未来 5 日预报</span>
+                <span class="section-sub">最高 / 最低</span>
+              </div>
+              <div class="forecast-grid">
+                <div class="day-card today">
+                  <div class="day-head"><span>今天</span><span class="day-date">11/30</span></div>
+                  <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round"><path d="M10 22h17a5.5 5.5 0 0 0 1-10.9A8 8 0 0 0 12.6 9.5 6.5 6.5 0 0 0 10 22Z"/><path d="M14 26l-1.5 4M20 26l-1.5 4M25 26l-1.5 4"/></svg>
+                  <div class="day-temps">19°<span class="low">/12°</span></div>
+                </div>
+                <div class="day-card">
+                  <div class="day-head"><span>明天</span><span class="day-date">12/1</span></div>
+                  <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round"><circle cx="18" cy="18" r="6.5"/><path d="M18 5v3M18 28v3M5 18h3M28 18h3M8.8 8.8l2.1 2.1M25.1 25.1l2.1 2.1M27.2 8.8l-2.1 2.1M10.9 25.1l-2.1 2.1"/></svg>
+                  <div class="day-temps">24°<span class="low">/14°</span></div>
+                </div>
+                <div class="day-card">
+                  <div class="day-head"><span>周三</span><span class="day-date">12/2</span></div>
+                  <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round"><path d="M10 24h17a5.5 5.5 0 0 0 1-10.9A8 8 0 0 0 12.6 11.5 6.5 6.5 0 0 0 10 24Z"/></svg>
+                  <div class="day-temps">25°<span class="low">/15°</span></div>
+                </div>
+                <div class="day-card">
+                  <div class="day-head"><span>周四</span><span class="day-date">12/3</span></div>
+                  <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round"><path d="M15 11.5a4.8 4.8 0 1 1 6.7 4.4"/><path d="M16 4.5v2M8.5 7.5l1.4 1.4M23.5 7.5l-1.4 1.4M6 14h2"/><path d="M11 26h16a4.8 4.8 0 0 0 .8-9.5 6.8 6.8 0 0 0-13.1-1.3A5.5 5.5 0 0 0 11 26Z" fill="#fff"/></svg>
+                  <div class="day-temps">24°<span class="low">/13°</span></div>
+                </div>
+                <div class="day-card">
+                  <div class="day-head"><span>周五</span><span class="day-date">12/4</span></div>
+                  <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round"><path d="M10 24h17a5.5 5.5 0 0 0 1-10.9A8 8 0 0 0 12.6 11.5 6.5 6.5 0 0 0 10 24Z"/></svg>
+                  <div class="day-temps">23°<span class="low">/15°</span></div>
+                </div>
+              </div>
+
+              <div class="footer-bar">
+                <button class="btn" onclick="flashRefresh()">↻ 刷新天气</button>
+                <button class="btn" onclick="goScreen('clock-countdown')">◷ 时钟 · 墨捏牛</button>
+                <button class="btn btn-primary" onclick="toastScreen('已安全清理 Wi-Fi 并返回 Nickel 阅读')">返回阅读 →</button>
+              </div>
+            </div>
+
+            <!-- ========== 屏幕 2：墨捏牛桌面时钟（倒计时 / 实时薪资可切换） ========== -->
+            <div class="page" id="scr-clock">
+              <div class="clock-topbar" onclick="goScreen('weather')">
+                <span>14:25  ·  11月30日 周一</span>
+                <span id="clk-loc-weather">佛山市 · 17°C 阴天 ▯</span>
+              </div>
+
+              <div class="clock-hero-box" onclick="toggleHeroMode()">
+                <div class="clock-hero-meta">
+                  <span class="badge-dark" id="hero-badge">搬砖中</span>
+                  <span class="hero-switch-hint" id="hero-hint">08:30–17:30 · 点击切换主角 ⇄</span>
+                </div>
+                <div class="hero-kicker" id="hero-kicker">距离下班还有</div>
+                <div class="hero-main-val" id="hero-main-val">03:05</div>
+
+                <div class="progress-bar-wrap" id="hero-progress-wrap">
+                  <div class="progress-bar-fill"></div>
+                  <span class="progress-left-txt">已搬砖 66%</span>
+                  <span class="progress-right-txt">剩余 34%</span>
+                </div>
+
+                <div class="sub-hero-card">
+                  <div>
+                    <div class="sub-hero-title" id="sub-hero-title">今日已赚</div>
+                    <div class="sub-hero-sub" id="sub-hero-sub">日薪 ¥689.66 · 每5秒 +¥0.11</div>
+                  </div>
+                  <div class="sub-hero-val" id="sub-hero-val">¥453.49</div>
+                </div>
+              </div>
+
+              <div class="reminder-strip">
+                <span class="reminder-text" onclick="cycleInlineReminder()">● 健康提醒 · <span id="inline-rem-name">约30分钟后 (提肛/起来走走/喝水)</span></span>
+                <button class="reminder-btn" onclick="goScreen('reminder')">⚡ 立即全屏提醒</button>
+              </div>
+
+              <div class="pet-stage" onclick="knockMuyu(event)">
+                <div class="pet-stage-top">
+                  <div class="pet-switcher" onclick="event.stopPropagation()">
+                    <button class="pet-chip active" data-pet="ox" onclick="setPet('ox')">牛马</button>
+                    <button class="pet-chip" data-pet="cat" onclick="setPet('cat')">小猫</button>
+                    <button class="pet-chip" data-pet="capybara" onclick="setPet('capybara')">水豚</button>
+                  </div>
+                  <div class="knock-bubble" id="knock-bubble">工资 +0.11元</div>
+                </div>
+
+                <div class="pet-canvas-wrap">
+                  <svg id="pet-svg" width="540" height="235" viewBox="0 0 540 235"></svg>
+                </div>
+
+                <div class="pet-stage-bottom">
+                  <div class="stat-pills">
+                    <span class="stat-pill" id="pill-luck">好运 +1</span>
+                    <span class="stat-pill" id="pill-merit">功德 +1</span>
+                    <span class="stat-pill" id="pill-fish">摸鱼 +1</span>
+                  </div>
+                  <span class="knock-total" id="knock-total">点木鱼+1 · 共38次</span>
+                </div>
+              </div>
+
+              <div class="clock-footer">
+                <button class="btn" onclick="goScreen('weather')">返回天气</button>
+                <button class="btn btn-primary" onclick="toastScreen('提示：点上方木鱼或主角区可实时互动')">牛马模式: 开</button>
+                <button class="btn" onclick="goScreen('offwork')">下班战报</button>
+              </div>
+            </div>
+
+            <!-- ========== 屏幕 3：城市定位与搜索 ========== -->
+            <div class="page" id="scr-city">
+              <div class="edit-header">
+                <span class="edit-title">城市与定位设置</span>
+                <button class="btn" style="height:46px;padding:0 22px;font-size:21px;" onclick="goScreen('weather')">取消</button>
+              </div>
+
+              <div class="seg-tabs">
+                <button class="seg-tab" id="tab-ip" onclick="switchCityTab('ip')">IP 自动定位</button>
+                <button class="seg-tab active" id="tab-manual" onclick="switchCityTab('manual')">手动输入城市</button>
+              </div>
+
+              <div id="city-ip-panel" style="display:none;flex:1;flex-direction:column;justify-content:center;gap:20px;padding:24px;">
+                <div style="background:var(--surface);border-radius:16px;padding:30px;text-align:center;">
+                  <div style="font-size:28px;font-weight:800;margin-bottom:10px;">根据 Wi-Fi 出口 IP 自动定位</div>
+                  <div style="font-size:20px;color:var(--ink-sub);margin-bottom:24px;">优先使用 api.ip.sb 定位城市，离线时回退本地缓存</div>
+                  <button class="btn btn-primary" style="width:100%;height:62px;" onclick="applyCity('佛山市', '17', '阴天', 'IP 自动')">立即启用 IP 自动定位</button>
+                </div>
+              </div>
+
+              <div id="city-manual-panel" style="display:flex;flex-direction:column;flex:1;">
+                <div class="search-box">
+                  <span class="search-txt" id="city-search-txt">Cheng</span>
+                  <button class="btn" style="height:40px;padding:0 14px;font-size:19px;" onclick="clearCitySearch()">× 清空</button>
+                </div>
+
+                <div id="city-results-area" style="flex:1;display:flex;flex-direction:column;"></div>
+
+                <div class="kb-tray">
+                  <div class="kb-row">
+                    <button class="kb-key" onclick="typeKey('Q')">Q</button><button class="kb-key" onclick="typeKey('W')">W</button><button class="kb-key" onclick="typeKey('E')">E</button><button class="kb-key" onclick="typeKey('R')">R</button><button class="kb-key" onclick="typeKey('T')">T</button><button class="kb-key" onclick="typeKey('Y')">Y</button><button class="kb-key" onclick="typeKey('U')">U</button><button class="kb-key" onclick="typeKey('I')">I</button><button class="kb-key" onclick="typeKey('O')">O</button><button class="kb-key" onclick="typeKey('P')">P</button>
+                  </div>
+                  <div class="kb-row r2">
+                    <button class="kb-key" onclick="typeKey('A')">A</button><button class="kb-key" onclick="typeKey('S')">S</button><button class="kb-key" onclick="typeKey('D')">D</button><button class="kb-key" onclick="typeKey('F')">F</button><button class="kb-key" onclick="typeKey('G')">G</button><button class="kb-key" onclick="typeKey('H')">H</button><button class="kb-key" onclick="typeKey('J')">J</button><button class="kb-key" onclick="typeKey('K')">K</button><button class="kb-key" onclick="typeKey('L')">L</button>
+                  </div>
+                  <div class="kb-row">
+                    <button class="kb-key" onclick="typeKey('Z')">Z</button><button class="kb-key" onclick="typeKey('X')">X</button><button class="kb-key" onclick="typeKey('C')">C</button><button class="kb-key" onclick="typeKey('V')">V</button><button class="kb-key" onclick="typeKey('B')">B</button><button class="kb-key" onclick="typeKey('N')">N</button><button class="kb-key" onclick="typeKey('M')">M</button><button class="kb-key fn" style="flex:2;" onclick="backspaceKey()">⌫ 退格</button>
+                  </div>
+                  <div class="kb-row">
+                    <button class="kb-key fn" style="flex:1.5;" onclick="clearCitySearch()">清空</button>
+                    <button class="kb-key" style="flex:4;" onclick="typeKey(' ')">空格</button>
+                    <button class="kb-key dark" style="flex:2.5;" onclick="renderCityResults()">搜索定位</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ========== 屏幕 4：全屏健康提醒 ========== -->
+            <div class="page fs-page" id="scr-reminder">
+              <div class="fs-top">
+                <span>定时健康提醒 · 14:25</span>
+                <span class="fs-timer-pill">45s 后自动返回</span>
+              </div>
+
+              <div class="fs-center">
+                <svg width="132" height="132" viewBox="0 0 132 132" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="66" cy="66" r="60"/>
+                  <path d="M44 68 L66 44 L88 68"/>
+                  <path d="M44 84 L66 60 L88 84"/>
+                  <line x1="42" y1="96" x2="90" y2="96"/>
+                </svg>
+
+                <div class="fs-title" id="rem-title">核心肌群激活 × 10</div>
+                <div class="fs-sub" id="rem-sub">PC 肌隐蔽打卡 · 保持自然坐姿呼吸</div>
+
+                <div class="dots-capsule" id="dots-capsule"></div>
+                <div style="font-size:20px;color:#cccccc;" id="dots-label">轻点圆点记录次数（已完成 3 / 10 次）</div>
+              </div>
+
+              <div class="fs-actions">
+                <button class="fs-main-btn" onclick="goScreen('clock-countdown')">已完成，返回主屏（健康 +10）</button>
+                <div class="fs-sub-row">
+                  <button class="fs-sec-btn" onclick="nextReminderItem()">换一条提醒</button>
+                  <button class="fs-sec-btn" id="stealth-btn" onclick="toggleStealth()">暗语防社死：开</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ========== 屏幕 5：下班庆祝战报 ========== -->
+            <div class="page fs-page" id="scr-offwork">
+              <div class="fs-top">
+                <span>17:30 · 准点下班打卡</span>
+                <span class="fs-timer-pill">搬砖进度 100%</span>
+              </div>
+
+              <div class="fs-center">
+                <svg width="176" height="150" viewBox="0 0 176 150" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M54 34c-6-12-2-20 4-22 2 10 8 14 14 15"/>
+                  <path d="M122 34c6-12 2-20-4-22-2 10-8 14-14 15"/>
+                  <rect x="46" y="28" width="84" height="58" rx="22"/>
+                  <ellipse cx="88" cy="64" rx="22" ry="13"/>
+                  <circle cx="79" cy="64" r="2.5" fill="#fff"/>
+                  <circle cx="97" cy="64" r="2.5" fill="#fff"/>
+                  <path d="M68 46l6-6 6 6M96 46l6-6 6 6"/>
+                  <rect x="58" y="86" width="60" height="42" rx="16"/>
+                  <path d="M58 98l-24-22M118 98l24-22"/>
+                  <path d="M70 128l-8 14M106 128l8 14"/>
+                  <path d="M22 36l10 10M32 36L22 46M148 40l10 10M158 40l-10 10"/>
+                </svg>
+
+                <div class="fs-title">今日搬砖结束，快跑！</div>
+                <div class="fs-sub">关掉电脑，把烦恼留在工位，今晚的时间属于你自己</div>
+
+                <div class="offwork-card">
+                  <div class="offwork-stat">
+                    <span class="offwork-k">今日入账</span>
+                    <span class="offwork-v" id="off-earned">¥689.76</span>
+                  </div>
+                  <div class="offwork-stat">
+                    <span class="offwork-k">累计敲木鱼</span>
+                    <span class="offwork-v" id="off-knocks">38 次</span>
+                  </div>
+                  <div class="offwork-stat">
+                    <span class="offwork-k">健康打卡</span>
+                    <span class="offwork-v">4 次</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="fs-actions">
+                <button class="fs-main-btn" onclick="goScreen('clock-countdown')">明天再战，返回主屏</button>
+              </div>
+            </div>
+
+            <div class="screen-toast" id="screen-toast"></div>
+          </div>
+        </div>
+      </div>
+      <div class="device-brand">Kobo · InkBuddy 758×1024</div>
+    </div>
+    <div class="screen-caption">支持全屏缩放预览 · 点击设备屏幕内任意控件均可直接交互</div>
+  </section>
+</main>
+
+<script>
+  const state = {
+    heroMode: 'countdown', // countdown | salary
+    pet: 'ox', // ox | cat | capybara
+    earned: 453.49,
+    knocks: 38,
+    luck: 1,
+    merit: 1,
+    fish: 1,
+    knockPhase: 0,
+    searchQuery: 'Cheng',
+    stealth: true,
+    remIdx: 0,
+    dotsFilled: 3,
+    promoPlaying: false,
+    promoTimer: null,
+    promoProgressTimer: null,
+    chapterIdx: 0
+  };
+
+  const knockMessages = [
+    { txt: '工资 +0.11元', kind: 'salary' },
+    { txt: '功德 +1', kind: 'merit' },
+    { txt: '好运 +1', kind: 'luck' },
+    { txt: '摸鱼 +1', kind: 'fish' }
+  ];
+
+  const reminders = [
+    {
+      directTitle: '提肛时间到！',
+      directSub: '悄悄练十次，健康打工人',
+      stealthTitle: '核心肌群激活 × 10',
+      stealthSub: 'PC 肌隐蔽打卡 · 保持自然坐姿呼吸'
+    },
+    {
+      directTitle: '起来走走吧！',
+      directSub: '活动颈椎和腰部，远离久坐',
+      stealthTitle: '工位微调 · 站立 2 分钟',
+      stealthSub: '舒展肩颈与腰椎 · 保持高效专注'
+    },
+    {
+      directTitle: '该喝水啦！',
+      directSub: '补充水分，顺便去趟洗手间',
+      stealthTitle: '水分补给提醒',
+      stealthSub: '补充约 200ml 温水 · 维持代谢节奏'
+    },
+    {
+      directTitle: '护眼远眺 30 秒',
+      directSub: '看看窗外远景，放松睫状肌',
+      stealthTitle: '视觉焦距复位',
+      stealthSub: '远眺 6 米外景物 30 秒 · 缓解视疲劳'
+    }
+  ];
+
+  const citiesDB = [
+    { name: '成都', region: '四川, 中国', coord: '30.67, 104.07', py: 'chengdu', temp: '18', cond: '多云' },
+    { name: '成华区', region: '四川, 中国', coord: '30.66, 104.10', py: 'chenghuaqu', temp: '18', cond: '多云' },
+    { name: '承德', region: '河北, 中国', coord: '40.97, 117.94', py: 'chengde', temp: '6', cond: '晴朗' },
+    { name: '泗县', region: '安徽, 中国', coord: '33.48, 117.88', py: 'sixian', temp: '12', cond: '大部晴朗' },
+    { name: '佛山市', region: '广东, 中国', coord: '23.02, 113.12', py: 'foshan', temp: '17', cond: '阴天' },
+    { name: '北京', region: '北京, 中国', coord: '39.91, 116.40', py: 'beijing', temp: '7', cond: '晴朗' },
+    { name: '上海', region: '上海, 中国', coord: '31.22, 121.46', py: 'shanghai', temp: '14', cond: '局部多云' },
+    { name: '广州', region: '广东, 中国', coord: '23.13, 113.27', py: 'guangzhou', temp: '19', cond: '多云' },
+    { name: '深圳', region: '广东, 中国', coord: '22.55, 114.07', py: 'shenzhen', temp: '21', cond: '晴朗' },
+    { name: '杭州', region: '浙江, 中国', coord: '30.29, 120.16', py: 'hangzhou', temp: '15', cond: '小雨' },
+    { name: '西安', region: '陕西, 中国', coord: '34.26, 108.93', py: 'xian', temp: '10', cond: '多云' },
+    { name: '澄迈', region: '海南, 中国', coord: '19.74, 110.01', py: 'chengmai', temp: '24', cond: '晴朗' }
+  ];
+
+  /* ==================== 响应式缩放内部 758x1024 屏幕 ==================== */
+  function fitScreen() {
+    const vp = document.getElementById('viewport');
+    const scr = document.getElementById('eink-screen');
+    const scale = vp.clientWidth / 758;
+    scr.style.transform = `scale(${scale})`;
+  }
+  window.addEventListener('resize', fitScreen);
+  fitScreen();
+
+  /* ==================== 绘制 24 小时趋势图 ==================== */
+  function renderChart() {
+    const svg = document.getElementById('trend-svg');
+    const hrs = ['17h', '20h', '23h', '02h', '05h', '08h', '11h', '14h', '17h'];
+    const temps = [17, 19, 18, 17, 15, 14, 14, 17, 22];
+    const pops = [60, 45, 30, 20, 15, 10, 10, 5, 0];
+    const xs = hrs.map((_, i) => 46 + i * 76);
+    const minT = 12, maxT = 23;
+    const ys = temps.map(t => 98 - ((t - minT) / (maxT - minT)) * 64);
+
+    let html = `
+      <defs>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="1.6"/>
+        </pattern>
+      </defs>
+      <line x1="16" y1="162" x2="684" y2="162" stroke="#cccccc" stroke-width="1.5"/>
+    `;
+
+    hrs.forEach((h, i) => {
+      const x = xs[i];
+      if (pops[i] > 0) {
+        const bh = Math.max(8, (pops[i] / 100) * 44);
+        const by = 162 - bh;
+        html += `<rect x="${x - 16}" y="${by}" width="32" height="${bh}" rx="3" fill="url(#hatch)" stroke="#000" stroke-width="1.6"/>`;
+        html += `<text x="${x}" y="${by - 6}" text-anchor="middle" font-size="16" font-weight="800" fill="#242424">${pops[i]}%</text>`;
+      }
+      html += `<text x="${x}" y="188" text-anchor="middle" font-size="18" font-weight="800" fill="#242424">${h}</text>`;
+    });
+
+    const pts = xs.map((x, i) => `${x},${ys[i]}`).join(' ');
+    html += `<polyline points="${pts}" fill="none" stroke="#000" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>`;
+    xs.forEach((x, i) => {
+      html += `<circle cx="${x}" cy="${ys[i]}" r="5.5" fill="#fff" stroke="#000" stroke-width="3.2"/>`;
+      html += `<text x="${x}" y="${ys[i] - 13}" text-anchor="middle" font-size="19" font-weight="800" fill="#000">${temps[i]}°</text>`;
+    });
+
+    svg.innerHTML = html;
+  }
+
+  /* ==================== 手绘矢量桌宠 & 木鱼 ==================== */
+  function renderPetSvg(strikeDown) {
+    const svg = document.getElementById('pet-svg');
+    const stickEndY = strikeDown ? 104 : 84;
+    const malletY = strikeDown ? 98 : 78;
+    const rays = strikeDown
+      ? `<line x1="382" y1="76" x2="365" y2="56"/><line x1="406" y1="70" x2="406" y2="44"/><line x1="430" y1="76" x2="447" y2="56"/>`
+      : '';
+
+    let pet = '';
+    if (state.pet === 'ox') {
+      pet = `
+        <path d="M126 52c-10-16-4-28 6-30 2 14 10 20 18 22" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
+        <path d="M214 52c10-16 4-28-6-30-2 14-10 20-18 22" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
+        <ellipse cx="110" cy="70" rx="14" ry="8" fill="#fff" stroke="#000" stroke-width="4"/>
+        <ellipse cx="230" cy="70" rx="14" ry="8" fill="#fff" stroke="#000" stroke-width="4"/>
+        <rect x="116" y="42" width="108" height="80" rx="28" fill="#fff" stroke="#000" stroke-width="4.5"/>
+        <path d="M140 72l8-9 8 9M184 72l8-9 8 9" fill="none" stroke="#000" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="140" y="88" width="60" height="28" rx="14" fill="#fff" stroke="#000" stroke-width="3.8"/>
+        <circle cx="158" cy="102" r="3.5" fill="#000"/><circle cx="182" cy="102" r="3.5" fill="#000"/>
+        <rect x="130" y="122" width="80" height="58" rx="22" fill="#fff" stroke="#000" stroke-width="4.5"/>
+        <polygon points="170,132 162,152 170,168 178,152" fill="#000"/>
+        <path d="M130 144c-18 0-28-14-24-30" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+        <rect x="142" y="176" width="22" height="12" rx="6" fill="#000"/>
+        <rect x="176" y="176" width="22" height="12" rx="6" fill="#000"/>
+      `;
+    } else if (state.pet === 'cat') {
+      pet = `
+        <polygon points="124,52 122,18 152,38" fill="#fff" stroke="#000" stroke-width="4.5" stroke-linejoin="round"/>
+        <polygon points="216,52 218,18 188,38" fill="#fff" stroke="#000" stroke-width="4.5" stroke-linejoin="round"/>
+        <rect x="118" y="38" width="104" height="82" rx="34" fill="#fff" stroke="#000" stroke-width="4.5"/>
+        <circle cx="152" cy="72" r="5" fill="#000"/><circle cx="188" cy="72" r="5" fill="#000"/>
+        <path d="M164 88l6-5 6 5" fill="none" stroke="#000" stroke-width="3.6" stroke-linecap="round"/>
+        <path d="M104 78h22M104 88h22M214 78h22M214 88h22" stroke="#000" stroke-width="3.2" stroke-linecap="round"/>
+        <rect x="132" y="120" width="76" height="60" rx="28" fill="#fff" stroke="#000" stroke-width="4.5"/>
+        <circle cx="170" cy="130" r="8" fill="#dadada" stroke="#000" stroke-width="3.2"/>
+        <path d="M132 168c-26 4-32-24-22-44" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
+      `;
+    } else {
+      pet = `
+        <circle cx="170" cy="28" r="14" fill="#fff" stroke="#000" stroke-width="4"/>
+        <path d="M170 14c4-6 10-8 14-6" fill="none" stroke="#000" stroke-width="3.8" stroke-linecap="round"/>
+        <circle cx="128" cy="54" r="11" fill="#fff" stroke="#000" stroke-width="4"/>
+        <circle cx="212" cy="54" r="11" fill="#fff" stroke="#000" stroke-width="4"/>
+        <rect x="120" y="42" width="100" height="78" rx="30" fill="#fff" stroke="#000" stroke-width="4.5"/>
+        <path d="M142 72l8-8 8 8M182 72l8-8 8 8" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+        <rect x="150" y="84" width="40" height="26" rx="13" fill="#fff" stroke="#000" stroke-width="3.6"/>
+        <line x1="163" y1="93" x2="163" y2="101" stroke="#000" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="177" y1="93" x2="177" y2="101" stroke="#000" stroke-width="3.5" stroke-linecap="round"/>
+        <rect x="126" y="120" width="88" height="64" rx="28" fill="#fff" stroke="#000" stroke-width="4.5"/>
+      `;
+    }
+
+    svg.innerHTML = `
+      <rect x="52" y="184" width="436" height="16" rx="8" fill="#ececec"/>
+      ${pet}
+      <!-- 坐垫 -->
+      <rect x="334" y="164" width="144" height="24" rx="10" fill="#dadada" stroke="#000" stroke-width="4"/>
+      <!-- 木鱼 -->
+      <path d="M352 164c-10 0-16-10-16-24 0-28 28-46 70-46s70 18 70 46c0 14-6 24-16 24Z" fill="#fff" stroke="#000" stroke-width="4.5"/>
+      <path d="M376 112c16-6 44-6 60 0" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"/>
+      <line x1="340" y1="142" x2="416" y2="142" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
+      <circle cx="422" cy="142" r="7" fill="#000"/>
+      <!-- 手臂与木鱼槌 -->
+      <ellipse cx="212" cy="144" rx="11" ry="8" fill="#fff" stroke="#000" stroke-width="3.8"/>
+      <line x1="218" y1="142" x2="394" y2="${stickEndY}" stroke="#000" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="398" cy="${malletY}" r="9" fill="#000"/>
+      <g stroke="#000" stroke-width="4" stroke-linecap="round">${rays}</g>
+    `;
+  }
+
+  /* ==================== 画面切换与闪屏模拟 ==================== */
+  function flashScreen(cb) {
+    const scr = document.getElementById('eink-screen');
+    scr.classList.add('flashing');
+    setTimeout(() => {
+      cb && cb();
+      scr.classList.remove('flashing');
+    }, 110);
+  }
+
+  function goScreen(target) {
+    const scr = document.getElementById('eink-screen');
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    scr.classList.remove('dark-screen');
+
+    if (target === 'weather') {
+      document.getElementById('scr-weather').classList.add('active');
+    } else if (target === 'clock-countdown' || target === 'clock-salary') {
+      state.heroMode = target === 'clock-salary' ? 'salary' : 'countdown';
+      renderClockHero();
+      renderPetSvg(true);
+      document.getElementById('scr-clock').classList.add('active');
+    } else if (target === 'city') {
+      document.getElementById('scr-city').classList.add('active');
+      renderCityResults();
+    } else if (target === 'reminder') {
+      scr.classList.add('dark-screen');
+      renderReminderScreen();
+      document.getElementById('scr-reminder').classList.add('active');
+    } else if (target === 'offwork') {
+      scr.classList.add('dark-screen');
+      document.getElementById('off-knocks').textContent = `${state.knocks} 次`;
+      document.getElementById('scr-offwork').classList.add('active');
+    }
+  }
+
+  function flashRefresh() {
+    flashScreen(() => {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      document.getElementById('w-upd').textContent = `更新 ${hh}:${mm}`;
+      toastScreen('已执行 GC16 全刷并更新天气');
+    });
+  }
+
+  /* ==================== 墨捏牛交互逻辑 ==================== */
+  function renderClockHero() {
+    const badge = document.getElementById('hero-badge');
+    const hint = document.getElementById('hero-hint');
+    const kicker = document.getElementById('hero-kicker');
+    const mainVal = document.getElementById('hero-main-val');
+    const progWrap = document.getElementById('hero-progress-wrap');
+    const subTitle = document.getElementById('sub-hero-title');
+    const subSub = document.getElementById('sub-hero-sub');
+    const subVal = document.getElementById('sub-hero-val');
+
+    if (state.heroMode === 'countdown') {
+      badge.textContent = '搬砖中';
+      hint.textContent = '08:30–17:30 · 点击切换主角 ⇄';
+      kicker.textContent = '距离下班还有';
+      mainVal.textContent = '03:05';
+      progWrap.style.display = 'flex';
+      subTitle.textContent = '今日已赚';
+      subSub.textContent = '日薪 ¥689.66 · 每5秒 +¥0.11';
+      subVal.textContent = `¥${state.earned.toFixed(2)}`;
+    } else {
+      badge.textContent = '实时薪资主角';
+      hint.textContent = '月薪 ¥15,000 · 点击切换主角 ⇄';
+      kicker.textContent = '今日已赚入账';
+      mainVal.textContent = `¥${state.earned.toFixed(2)}`;
+      progWrap.style.display = 'none';
+      subTitle.textContent = '距离下班还有 3小时5分';
+      subSub.textContent = '已搬砖 66% · 剩余 34%';
+      subVal.textContent = '08:30–17:30';
+    }
+  }
+
+  function toggleHeroMode() {
+    state.heroMode = state.heroMode === 'countdown' ? 'salary' : 'countdown';
+    renderClockHero();
+    toastScreen(state.heroMode === 'salary' ? '已切换：实时薪资主角' : '已切换：下班倒计时主角');
+  }
+
+  function setPet(kind) {
+    state.pet = kind;
+    document.querySelectorAll('.pet-chip').forEach(c => c.classList.toggle('active', c.dataset.pet === kind));
+    renderPetSvg(true);
+  }
+
+  function knockMuyu() {
+    state.knocks += 1;
+    state.knockPhase = (state.knockPhase + 1) % knockMessages.length;
+    const item = knockMessages[state.knockPhase];
+    if (item.kind === 'salary') state.earned += 0.11;
+    if (item.kind === 'merit') state.merit += 1;
+    if (item.kind === 'luck') state.luck += 1;
+    if (item.kind === 'fish') state.fish += 1;
+
+    const bubble = document.getElementById('knock-bubble');
+    bubble.textContent = item.txt;
+    bubble.classList.add('pop');
+    setTimeout(() => bubble.classList.remove('pop'), 160);
+
+    renderPetSvg(false);
+    setTimeout(() => renderPetSvg(true), 120);
+
+    document.getElementById('pill-luck').textContent = `好运 +${state.luck}`;
+    document.getElementById('pill-merit').textContent = `功德 +${state.merit}`;
+    document.getElementById('pill-fish').textContent = `摸鱼 +${state.fish}`;
+    document.getElementById('knock-total').textContent = `点木鱼+1 · 共${state.knocks}次`;
+    renderClockHero();
+  }
+
+  function cycleInlineReminder() {
+    state.remIdx = (state.remIdx + 1) % reminders.length;
+    const r = reminders[state.remIdx];
+    document.getElementById('inline-rem-name').textContent = `即将提醒：${r.directTitle.replace(/[！!]/g, '')}`;
+  }
+
+  /* ==================== 城市搜索逻辑 ==================== */
+  function switchCityTab(tab) {
+    document.getElementById('tab-ip').classList.toggle('active', tab === 'ip');
+    document.getElementById('tab-manual').classList.toggle('active', tab === 'manual');
+    document.getElementById('city-ip-panel').style.display = tab === 'ip' ? 'flex' : 'none';
+    document.getElementById('city-manual-panel').style.display = tab === 'manual' ? 'flex' : 'none';
+  }
+
+  function typeKey(ch) {
+    if (state.searchQuery.length >= 20) return;
+    state.searchQuery += ch === ' ' ? ' ' : (state.searchQuery.length === 0 ? ch.toUpperCase() : ch.toLowerCase());
+    renderCityResults();
+  }
+
+  function backspaceKey() {
+    state.searchQuery = state.searchQuery.slice(0, -1);
+    renderCityResults();
+  }
+
+  function clearCitySearch() {
+    state.searchQuery = '';
+    renderCityResults();
+  }
+
+  function renderCityResults() {
+    const txtEl = document.getElementById('city-search-txt');
+    const area = document.getElementById('city-results-area');
+    if (!state.searchQuery.trim()) {
+      txtEl.textContent = '输入拼音或英文（如 Cheng / Sixian）';
+      txtEl.classList.add('placeholder');
+      const hot = citiesDB.slice(4, 12);
+      area.innerHTML = `
+        <div style="font-size:21px;font-weight:800;color:var(--ink-sub);margin-bottom:8px;">常用城市（点选即生效）</div>
+        <div class="hot-grid">
+          ${hot.map(c => `<button class="hot-chip" onclick="applyCity('${c.name}','${c.temp}','${c.cond}','手动指定')">${c.name}</button>`).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    txtEl.textContent = state.searchQuery;
+    txtEl.classList.remove('placeholder');
+    const q = state.searchQuery.replace(/\s+/g, '').toLowerCase();
+    const matched = citiesDB.filter(c => c.py.includes(q) || c.name.includes(state.searchQuery.trim())).slice(0, 5);
+
+    if (matched.length === 0) {
+      area.innerHTML = `<div style="background:var(--surface);border-radius:12px;padding:42px 20px;text-align:center;font-size:21px;font-weight:700;color:var(--ink-sub);">未找到「${state.searchQuery}」，可点击「清空」或试试 Cheng / Sixian</div>`;
+      return;
+    }
+
+    area.innerHTML = `<div class="results-list">${matched.map(c => `
+      <button class="result-row" onclick="applyCity('${c.name}','${c.temp}','${c.cond}','手动指定')">
+        <div>
+          <span style="font-size:26px;font-weight:800;">${c.name}</span>
+          <span style="font-size:20px;font-weight:700;color:var(--ink-sub);margin-left:10px;">${c.region}</span>
+        </div>
+        <div style="font-family:var(--font-mono);font-size:18px;font-weight:700;color:var(--ink-muted);">${c.coord} &nbsp; <strong style="color:#000;">选择 →</strong></div>
+      </button>
+    `).join('')}</div>`;
+  }
+
+  function applyCity(name, temp, cond, mode) {
+    document.getElementById('w-city').textContent = name;
+    document.getElementById('w-temp').textContent = temp;
+    document.getElementById('w-cond').textContent = cond;
+    document.getElementById('w-meta').textContent = `11月30日 周一  ·  ${mode}`;
+    document.getElementById('clk-loc-weather').textContent = `${name} · ${temp}°C ${cond} ▯`;
+    flashScreen(() => {
+      goScreen('weather');
+      toastScreen(`已切换至 ${name}`);
+    });
+  }
+
+  /* ==================== 全屏健康提醒逻辑 ==================== */
+  function renderReminderScreen() {
+    const r = reminders[state.remIdx];
+    document.getElementById('rem-title').textContent = state.stealth ? r.stealthTitle : r.directTitle;
+    document.getElementById('rem-sub').textContent = state.stealth ? r.stealthSub : r.directSub;
+    document.getElementById('stealth-btn').textContent = `暗语防社死：${state.stealth ? '开' : '关'}`;
+
+    const capsule = document.getElementById('dots-capsule');
+    capsule.innerHTML = Array.from({ length: 10 }, (_, i) => `
+      <button class="dot-btn ${i < state.dotsFilled ? 'filled' : ''}" onclick="setDots(${i + 1})"></button>
+    `).join('');
+    document.getElementById('dots-label').textContent = `轻点圆点记录次数（已完成 ${state.dotsFilled} / 10 次）`;
+  }
+
+  function setDots(n) {
+    state.dotsFilled = state.dotsFilled === n ? n - 1 : n;
+    renderReminderScreen();
+  }
+
+  function toggleStealth() {
+    state.stealth = !state.stealth;
+    renderReminderScreen();
+  }
+
+  function nextReminderItem() {
+    state.remIdx = (state.remIdx + 1) % reminders.length;
+    renderReminderScreen();
+  }
+
+  /* ==================== 宣传片自动导览引擎 ==================== */
+  const chapters = [
+    { screen: 'weather', action: () => {} },
+    { screen: 'clock-countdown', action: () => { setPet('ox'); knockMuyu(); } },
+    { screen: 'clock-salary', action: () => { setPet('capybara'); knockMuyu(); } },
+    { screen: 'city', action: () => { switchCityTab('manual'); state.searchQuery = 'Cheng'; renderCityResults(); } },
+    { screen: 'reminder', action: () => { state.remIdx = 0; state.stealth = true; renderReminderScreen(); } },
+    { screen: 'offwork', action: () => {} }
+  ];
+
+  function selectChapter(idx, stopPromo) {
+    if (stopPromo && state.promoPlaying) togglePromo();
+    state.chapterIdx = idx;
+    document.querySelectorAll('.chapter-item').forEach((el, i) => el.classList.toggle('active', i === idx));
+    const ch = chapters[idx];
+    flashScreen(() => {
+      goScreen(ch.screen);
+      ch.action();
+    });
+  }
+
+  function nextChapter() {
+    const next = (state.chapterIdx + 1) % chapters.length;
+    selectChapter(next, true);
+  }
+
+  function togglePromo() {
+    state.promoPlaying = !state.promoPlaying;
+    const icon = document.getElementById('promo-btn-icon');
+    const label = document.getElementById('promo-btn-label');
+    const status = document.getElementById('promo-status-text');
+    const bar = document.getElementById('promo-progress');
+
+    clearInterval(state.promoTimer);
+    clearInterval(state.promoProgressTimer);
+
+    if (!state.promoPlaying) {
+      icon.textContent = '▶';
+      label.textContent = '自动播放宣传片';
+      status.textContent = '交互导览 · 点击章节或直接点击右侧设备屏幕体验';
+      bar.style.width = '0%';
+      return;
+    }
+
+    icon.textContent = '⏸';
+    label.textContent = '暂停宣传片';
+    status.textContent = '宣传片播放中 · 每 4.5 秒自动切换下一幕（也可随时手动点击交互）';
+
+    let elapsed = 0;
+    const stepMs = 4500;
+    selectChapter(state.chapterIdx, false);
+
+    state.promoProgressTimer = setInterval(() => {
+      elapsed += 100;
+      bar.style.width = `${Math.min(100, (elapsed / stepMs) * 100)}%`;
+      if (elapsed >= stepMs) {
+        elapsed = 0;
+        state.chapterIdx = (state.chapterIdx + 1) % chapters.length;
+        selectChapter(state.chapterIdx, false);
+      }
+    }, 100);
+  }
+
+  let toastTimer = null;
+  function toastScreen(msg) {
+    const el = document.getElementById('screen-toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  renderChart();
+  renderPetSvg(true);
+</script>
+</body>
+</html>

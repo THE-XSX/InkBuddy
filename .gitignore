@@ -7,7 +7,8 @@
 *.tgz
 
 # Local UI dumps and test screenshots
-*.png
+/*.png
+!/docs/images/*.png
 /ui_shots/
 /ui_test_out/
 
