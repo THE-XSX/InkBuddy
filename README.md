@@ -56,7 +56,7 @@
 - **E-Ink 专属渲染与安全退出**
   - 使用 `tiny-skia` + `ab_glyph` 纯 Rust 软渲染，高对比灰度配色与字体覆盖增强
   - 利用 `fbink` 的区域刷新（`GC16` / `DU`）减少全屏闪烁
-  - 支持点击「返回阅读」或按下设备电源键退出，并通过 [inkbuddy.sh](inkbuddy.sh) 清理 Wi-Fi 并恢复 Nickel 阅读系统
+  - 支持点击「返回阅读」或按下设备电源键退出：在 KOReader 内可无缝回到书页；在原生 Nickel 下通过 [inkbuddy.sh](packaging/koboroot/inkbuddy.sh) 清理 Wi-Fi 并恢复 Nickel 阅读系统
 
 ---
 
@@ -64,28 +64,32 @@
 
 ```text
 .
-├── Cargo.toml             # Rust 依赖与体积优化发布配置
-├── Cargo.lock             # 锁定依赖版本
-├── build.rs               # 编译期嵌入 assets/pets/ 桌宠矢量资产
-├── inkbuddy.sh            # Kobo 设备端启动与退出恢复脚本（暂停/重启 Nickel）
-├── ui_preview.html        # 早期浏览器端 UI 布局与视觉调优预览页
+├── Cargo.toml                 # Rust 依赖与体积优化发布配置
+├── Cargo.lock                 # 锁定依赖版本
+├── build.rs                   # 编译期嵌入 assets/pets/ 桌宠矢量资产
+├── ui_preview.html            # 早期浏览器端 UI 布局与视觉调优预览页
+├── src/                       # Rust 核心源码
+│   ├── main.rs                # 主事件循环、界面状态机与 CLI 工具入口
+│   ├── pets.rs                # 桌宠矢量路径预编译与 tiny-skia 渲染器
+│   ├── weather.rs             # 天气/定位 API 请求、配置持久化与本地城市检索
+│   ├── render.rs              # 天气看板、城市编辑页与时钟界面渲染 + Framebuffer/FBInk 输出
+│   ├── input.rs               # Linux evdev 触控与电源键事件监听（动态休眠）
+│   ├── work_mode.rs           # 牛马模式业务逻辑、日薪计算、木鱼与提醒状态机
+│   ├── work_ui.rs             # 牛马模式时钟、全屏提醒与三标签设置界面渲染及命中测试
+│   └── china_cities.tsv       # 内置中国城市与区县坐标索引数据
 ├── assets/
-│   └── pets/              # 独立桌宠矢量资产（manifest.json 与各宠物 JSON）
+│   └── pets/                  # 独立桌宠矢量资产（manifest.json 与各宠物 JSON）
+├── packaging/                 # 发行打包模板（KOReader 与 KoboRoot 分离维护）
+│   ├── koreader/
+│   │   └── inkbuddy.koplugin/ # KOReader 插件源码（_meta.lua、main.lua）
+│   └── koboroot/              # 原生 KoboRoot 一键包模板
+│       ├── inkbuddy.sh        # 启动与退出恢复脚本（暂停/重启 Nickel）
+│       └── nm/inkbuddy        # NickelMenu 菜单入口配置
 ├── scripts/
-│   └── sync_pets.py       # 同步 assets/pets/ 到网页端 docs/pets.js
-├── docs/
-│   ├── index.html         # 交互式产品宣传片 & Kobo 模拟器网页（支持 GitHub Pages）
-│   ├── pets.js            # 自动生成的网页端桌宠矢量数据包
-│   └── images/            # README 展示用实机渲染示意图
-└── src/
-    ├── main.rs            # 主事件循环、界面状态机与 CLI 工具入口
-    ├── pets.rs            # 桌宠矢量路径预编译与 tiny-skia 渲染器
-    ├── weather.rs         # 天气/定位 API 请求、配置持久化与本地城市检索
-    ├── render.rs          # 天气看板、城市编辑页与时钟界面渲染 + Framebuffer/FBInk 输出
-    ├── input.rs           # Linux evdev 触控与电源键事件监听（动态休眠）
-    ├── work_mode.rs       # 牛马模式业务逻辑、日薪计算、木鱼与提醒状态机
-    ├── work_ui.rs         # 牛马模式时钟、全屏提醒与三标签设置界面渲染及命中测试
-    └── china_cities.tsv   # 内置中国城市与区县坐标索引数据
+│   ├── sync_pets.py           # 同步 assets/pets/ 到网页端 docs/pets.js
+│   └── package_release.py     # 一键打包 dist/inkbuddy.koplugin.zip 与 dist/KoboRoot.tgz
+├── docs/                      # 交互式宣传片 & GitHub Pages（index.html、pets.js、images/）
+└── dist/                      # 本地打包输出目录（.gitignore 忽略，含两个发行压缩包）
 ```
 
 ---
@@ -125,11 +129,29 @@ target/armv7-unknown-linux-musleabihf/release/inkbuddy
 
 `Cargo.toml` 中的 `[profile.release]` 已开启 `opt-level = "z"`、`lto = true`、`strip = true` 与 `panic = "abort"` 以控制二进制体积。
 
+### 一键打包发行包
+
+编译完成后运行打包脚本，即可在 `dist/` 下同时生成 KOReader 插件包与原生 KoboRoot 包：
+
+```bash
+python scripts/package_release.py
+# 产物：
+#   dist/inkbuddy.koplugin.zip
+#   dist/KoboRoot.tgz
+```
+
 ---
 
 ## 安装与部署
 
-### 方式一：KOReader 插件直装（开箱即用，免重启）
+提供两种完全独立的发行包，请按你的使用习惯任选其一：
+
+| 发行包 | 适用场景 | 入口位置 | 是否需要重启 Kobo |
+| --- | --- | --- | --- |
+| **`inkbuddy.koplugin.zip`** | 已安装 KOReader，习惯阅读中切出看天气/敲木鱼 | KOReader「工具 → InkBuddy 墨捏牛」 | 仅重启 KOReader（免重启设备） |
+| **`KoboRoot.tgz`** | 原生系统（Nickel）主界面直接打开 | NickelMenu「InkBuddy 墨捏牛」 | 需要（覆盖 `.kobo/` 后自动更新） |
+
+### 方式一：KOReader 插件直装（`inkbuddy.koplugin.zip`，推荐）
 
 无需 `KoboRoot.tgz`、无需 NickelMenu、也不用重启 Kobo（`inkbuddy.koplugin.zip` 已内置 `inkbuddy` 二进制）：
 
@@ -152,7 +174,7 @@ target/armv7-unknown-linux-musleabihf/release/inkbuddy
 
 ### 方式三：手动部署（NickelMenu）
 
-1. 将编译好的二进制文件 `inkbuddy` 与启动脚本 [inkbuddy.sh](inkbuddy.sh) 放入 Kobo 的：
+1. 将编译好的二进制文件 `inkbuddy` 与启动脚本 [inkbuddy.sh](packaging/koboroot/inkbuddy.sh) 放入 Kobo 的：
    ```text
    /mnt/onboard/.adds/alpine/
    ```

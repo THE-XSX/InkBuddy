@@ -59,6 +59,17 @@ function InkBuddy:launch()
 
     -- Wait 50ms so KOReader closes the menu before InkBuddy takes over /dev/fb0
     UIManager:scheduleIn(0.05, function()
+        local screen = Device.screen
+        local orig_rota = nil
+        pcall(function()
+            if screen and screen.getRotationMode and screen.setRotationMode then
+                orig_rota = screen:getRotationMode()
+                if orig_rota ~= 0 then
+                    screen:setRotationMode(0)
+                end
+            end
+        end)
+
         local escaped_bin = bin_path:gsub("'", "'\\''")
         local cmd = string.format(
             "mkdir -p '%s' && cp -pf '%s' /tmp/inkbuddy && chmod 755 /tmp/inkbuddy && /tmp/inkbuddy; rm -f /tmp/inkbuddy",
@@ -67,10 +78,9 @@ function InkBuddy:launch()
         )
         os.execute(cmd)
 
-        -- Discard queued touch events accumulated while InkBuddy was active
         pcall(function()
-            if Device.input and Device.input.waitEvent then
-                while Device.input:waitEvent(0) do end
+            if orig_rota and orig_rota ~= 0 and screen and screen.setRotationMode then
+                screen:setRotationMode(orig_rota)
             end
         end)
 

@@ -2066,54 +2066,298 @@ pub fn hit_test_edit(sx: u32, sy: u32, st: &EditState) -> Option<EditHit> {
 // Framebuffer Output (Kobo FB + FBInk)
 // =========================================================================
 
+#[derive(Copy, Clone)]
+struct FbLayout {
+    fb_w: u32,
+    fb_h: u32,
+    bpp: u32,
+    stride_bytes: usize,
+    swapped: bool,
+    invert_8bpp: bool,
+}
+
+impl Default for FbLayout {
+    fn default() -> Self {
+        Self {
+            fb_w: WIDTH,
+            fb_h: HEIGHT,
+            bpp: 32,
+            stride_bytes: (STRIDE_PX * 4) as usize,
+            swapped: false,
+            invert_8bpp: false,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn query_fb_layout(file: &fs::File) -> FbLayout {
+    use std::os::unix::io::AsRawFd;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FbBitfield {
+        offset: u32,
+        length: u32,
+        msb_right: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FbVarScreeninfo {
+        xres: u32,
+        yres: u32,
+        xres_virtual: u32,
+        yres_virtual: u32,
+        xoffset: u32,
+        yoffset: u32,
+        bits_per_pixel: u32,
+        grayscale: u32,
+        red: FbBitfield,
+        green: FbBitfield,
+        blue: FbBitfield,
+        transp: FbBitfield,
+        nonstd: u32,
+        activate: u32,
+        height: u32,
+        width: u32,
+        accel_flags: u32,
+        pixclock: u32,
+        left_margin: u32,
+        right_margin: u32,
+        upper_margin: u32,
+        lower_margin: u32,
+        hsync_len: u32,
+        vsync_len: u32,
+        sync: u32,
+        vmode: u32,
+        rotate: u32,
+        colorspace: u32,
+        reserved: [u32; 4],
+    }
+
+    #[repr(C)]
+    struct FbFixScreeninfo {
+        id: [u8; 16],
+        smem_start: libc::c_ulong,
+        smem_len: u32,
+        fb_type: u32,
+        type_aux: u32,
+        visual: u32,
+        xpanstep: u16,
+        ypanstep: u16,
+        ywrapstep: u16,
+        line_length: u32,
+        mmio_start: libc::c_ulong,
+        mmio_len: u32,
+        accel: u32,
+        capabilities: u16,
+        reserved: [u16; 2],
+    }
+
+    const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
+    const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
+
+    let fd = file.as_raw_fd();
+    let mut vinfo = FbVarScreeninfo::default();
+    let mut finfo: FbFixScreeninfo = unsafe { std::mem::zeroed() };
+    let rc_v = unsafe { libc::ioctl(fd, FBIOGET_VSCREENINFO as _, &mut vinfo as *mut FbVarScreeninfo) };
+    let rc_f = unsafe { libc::ioctl(fd, FBIOGET_FSCREENINFO as _, &mut finfo as *mut FbFixScreeninfo) };
+
+    if rc_v != 0 || rc_f != 0 || vinfo.xres == 0 || vinfo.yres == 0 {
+        return FbLayout::default();
+    }
+
+    let bpp = match vinfo.bits_per_pixel {
+        8 | 16 | 32 => vinfo.bits_per_pixel,
+        _ => 32,
+    };
+    let bytes_per_px = bpp / 8;
+    let stride_bytes = finfo.line_length.max(vinfo.xres * bytes_per_px) as usize;
+    let swapped = vinfo.xres == HEIGHT && vinfo.yres == WIDTH;
+    FbLayout {
+        fb_w: vinfo.xres,
+        fb_h: vinfo.yres,
+        bpp,
+        stride_bytes,
+        swapped,
+        invert_8bpp: bpp == 8 && vinfo.grayscale == 2,
+    }
+}
+
+#[cfg(not(unix))]
+fn query_fb_layout(_file: &fs::File) -> FbLayout {
+    FbLayout::default()
+}
+
 struct FbDevice {
     file: Option<fs::File>,
+    layout: FbLayout,
     mirror: Vec<u8>,
     mirror_valid: bool,
 }
 
 static FB_DEV: OnceLock<Mutex<FbDevice>> = OnceLock::new();
 
+fn open_fb_and_layout() -> (Option<fs::File>, FbLayout) {
+    let file = OpenOptions::new().read(true).write(true).open(FB_PATH).ok();
+    let layout = file.as_ref().map(query_fb_layout).unwrap_or_default();
+    (file, layout)
+}
+
 fn fb_device() -> &'static Mutex<FbDevice> {
     FB_DEV.get_or_init(|| {
+        let (file, layout) = open_fb_and_layout();
+        let mirror_len = layout.stride_bytes.saturating_mul(layout.fb_h as usize);
         Mutex::new(FbDevice {
-            file: OpenOptions::new().read(true).write(true).open(FB_PATH).ok(),
-            mirror: vec![255u8; (STRIDE_PX * 4 * HEIGHT) as usize],
+            file,
+            layout,
+            mirror: vec![255u8; mirror_len],
             mirror_valid: false,
         })
     })
 }
 
-fn open_fb_if_needed(dev: &mut FbDevice) {
+fn ensure_fb_open(dev: &mut FbDevice) {
     if dev.file.is_none() {
-        dev.file = OpenOptions::new().read(true).write(true).open(FB_PATH).ok();
+        let (file, layout) = open_fb_and_layout();
+        if file.is_some() {
+            let need_len = layout.stride_bytes.saturating_mul(layout.fb_h as usize);
+            if dev.mirror.len() != need_len {
+                dev.mirror.resize(need_len, 255u8);
+                dev.mirror_valid = false;
+            }
+            dev.layout = layout;
+            dev.file = file;
+        }
     }
 }
 
-fn flush_mirror_band(dev: &mut FbDevice, start: usize, end: usize) {
-    open_fb_if_needed(dev);
-    if let Some(ref mut fb) = dev.file {
-        let _ = fb.seek(SeekFrom::Start(start as u64));
-        let _ = fb.write_all(&dev.mirror[start..end]);
+#[inline]
+fn write_pixel_to_slice(dst: &mut [u8], gray: u8, bpp: u32, invert_8bpp: bool) {
+    match bpp {
+        8 => {
+            dst[0] = if invert_8bpp { 255 - gray } else { gray };
+        }
+        16 => {
+            let g5 = (gray >> 3) as u16;
+            let g6 = (gray >> 2) as u16;
+            let rgb565 = (g5 << 11) | (g6 << 5) | g5;
+            dst[0] = (rgb565 & 0xFF) as u8;
+            dst[1] = (rgb565 >> 8) as u8;
+        }
+        _ => {
+            dst[0] = gray;
+            dst[1] = gray;
+            dst[2] = gray;
+            dst[3] = 255;
+        }
+    }
+}
+
+/// Blits a rectangle `(src_x0, src_y0, w, h)` from `pm` into `dev.mirror` at logical
+/// screen `(dst_x0, dst_y0)` and returns hardware fb rect `(fb_top, fb_left, fb_w, fb_h)`.
+fn blit_subpixmap_to_mirror(
+    dev: &mut FbDevice,
+    pm: &Pixmap,
+    src_x0: u32,
+    src_y0: u32,
+    dst_x0: u32,
+    dst_y0: u32,
+    w: u32,
+    h: u32,
+) -> (u32, u32, u32, u32) {
+    let layout = dev.layout;
+    let bpp = layout.bpp;
+    let bytes_per_px = (bpp / 8) as usize;
+    let stride = layout.stride_bytes;
+    let src_w = pm.width() as usize;
+    let src = pm.data();
+
+    if !layout.swapped {
+        let fb_left = dst_x0.min(layout.fb_w.saturating_sub(1));
+        let fb_top = dst_y0.min(layout.fb_h.saturating_sub(1));
+        let copy_w = w.min(layout.fb_w - fb_left);
+        let copy_h = h.min(layout.fb_h - fb_top);
+
+        for r in 0..(copy_h as usize) {
+            let sy = src_y0 as usize + r;
+            let dy = fb_top as usize + r;
+            let s_row = sy * src_w * 4 + (src_x0 as usize) * 4;
+            let d_row = dy * stride + (fb_left as usize) * bytes_per_px;
+            if bpp == 32 {
+                let row_bytes = (copy_w as usize) * 4;
+                dev.mirror[d_row..d_row + row_bytes].copy_from_slice(&src[s_row..s_row + row_bytes]);
+            } else {
+                for c in 0..(copy_w as usize) {
+                    let gray = src[s_row + c * 4];
+                    let d = d_row + c * bytes_per_px;
+                    write_pixel_to_slice(&mut dev.mirror[d..d + bytes_per_px], gray, bpp, layout.invert_8bpp);
+                }
+            }
+        }
+        (fb_top, fb_left, copy_w, copy_h)
+    } else {
+        let copy_w = w.min(WIDTH.saturating_sub(dst_x0));
+        let copy_h = h.min(HEIGHT.saturating_sub(dst_y0));
+        if copy_w == 0 || copy_h == 0 {
+            return (0, 0, 0, 0);
+        }
+        let fb_left = dst_y0;
+        let fb_top = WIDTH - (dst_x0 + copy_w);
+        let fb_rect_w = copy_h;
+        let fb_rect_h = copy_w;
+
+        for r in 0..(copy_h as usize) {
+            let sy = src_y0 as usize + r;
+            let hx = (dst_y0 as usize) + r;
+            let s_row = sy * src_w * 4 + (src_x0 as usize) * 4;
+            for c in 0..(copy_w as usize) {
+                let px = (dst_x0 as usize) + c;
+                let hy = (WIDTH as usize) - 1 - px;
+                let gray = src[s_row + c * 4];
+                let d = hy * stride + hx * bytes_per_px;
+                if d + bytes_per_px <= dev.mirror.len() {
+                    write_pixel_to_slice(&mut dev.mirror[d..d + bytes_per_px], gray, bpp, layout.invert_8bpp);
+                }
+            }
+        }
+        (fb_top, fb_left, fb_rect_w, fb_rect_h)
+    }
+}
+
+fn flush_mirror_rect(dev: &mut FbDevice, fb_top: u32, fb_left: u32, fb_w: u32, fb_h: u32) {
+    ensure_fb_open(dev);
+    let stride = dev.layout.stride_bytes;
+    let bytes_per_px = (dev.layout.bpp / 8) as usize;
+    if dev.mirror_valid {
+        let start = (fb_top as usize) * stride;
+        let end = ((fb_top + fb_h) as usize).saturating_mul(stride).min(dev.mirror.len());
+        if start < end {
+            if let Some(ref mut fb) = dev.file {
+                let _ = fb.seek(SeekFrom::Start(start as u64));
+                let _ = fb.write_all(&dev.mirror[start..end]);
+            }
+        }
+    } else if let Some(ref mut fb) = dev.file {
+        let row_bytes = (fb_w as usize) * bytes_per_px;
+        for r in 0..fb_h {
+            let y = (fb_top + r) as usize;
+            let off = y * stride + (fb_left as usize) * bytes_per_px;
+            if off + row_bytes <= dev.mirror.len() {
+                let _ = fb.seek(SeekFrom::Start(off as u64));
+                let _ = fb.write_all(&dev.mirror[off..off + row_bytes]);
+            }
+        }
     }
 }
 
 pub fn write_framebuffer(pm: &Pixmap, mode: RefreshMode) {
-    let stride_bytes = (STRIDE_PX * 4) as usize;
-    let row_bytes = (WIDTH * 4) as usize;
-    let src = pm.data();
-
     let mut guard = fb_device().lock().unwrap();
     let dev = &mut *guard;
-    for y in 0..(HEIGHT as usize) {
-        let s0 = y * row_bytes;
-        let d0 = y * stride_bytes;
-        dev.mirror[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
-    }
+    ensure_fb_open(dev);
+    let (fb_top, fb_left, fb_w, fb_h) = blit_subpixmap_to_mirror(dev, pm, 0, 0, 0, 0, WIDTH, HEIGHT);
     dev.mirror_valid = true;
-
-    let total_bytes = dev.mirror.len();
-    flush_mirror_band(dev, 0, total_bytes);
+    flush_mirror_rect(dev, fb_top, fb_left, fb_w, fb_h);
 
     let mut cmd = Command::new(FBINK_BIN);
     cmd.args(["-q", "-s", "-W", "GC16", "-D", "ORDERED"]);
@@ -2144,36 +2388,19 @@ pub fn write_framebuffer_rect_wave(
         return;
     }
 
-    let stride_bytes = (STRIDE_PX * 4) as usize;
-    let src_stride = (WIDTH * 4) as usize;
-    let row_bytes = (width * 4) as usize;
-    let src = pm.data();
+    let (fb_top, fb_left, fb_w, fb_h) = {
+        let mut guard = fb_device().lock().unwrap();
+        let dev = &mut *guard;
+        ensure_fb_open(dev);
+        let rect = blit_subpixmap_to_mirror(dev, pm, left, top, left, top, width, height);
+        flush_mirror_rect(dev, rect.0, rect.1, rect.2, rect.3);
+        rect
+    };
 
-    let mut guard = fb_device().lock().unwrap();
-    let dev = &mut *guard;
-    open_fb_if_needed(dev);
-
-    if dev.mirror_valid {
-        for r in 0..(height as usize) {
-            let y = top as usize + r;
-            let s0 = y * src_stride + (left as usize) * 4;
-            let d0 = y * stride_bytes + (left as usize) * 4;
-            dev.mirror[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
-        }
-        let band_start = (top as usize) * stride_bytes;
-        let band_end = ((top + height) as usize) * stride_bytes;
-        flush_mirror_band(dev, band_start, band_end);
-    } else if let Some(ref mut fb) = dev.file {
-        for r in 0..height {
-            let y = top + r;
-            let off = (y as u64) * (stride_bytes as u64) + (left as u64) * 4;
-            let s0 = (y as usize) * src_stride + (left as usize) * 4;
-            let _ = fb.seek(SeekFrom::Start(off));
-            let _ = fb.write_all(&src[s0..s0 + row_bytes]);
-        }
+    if fb_w == 0 || fb_h == 0 {
+        return;
     }
-
-    let rect_arg = format!("top={},left={},width={},height={}", top, left, width, height);
+    let rect_arg = format!("top={},left={},width={},height={}", fb_top, fb_left, fb_w, fb_h);
     let mut cmd = Command::new(FBINK_BIN);
     match wave {
         PartialWave::Du => {
@@ -2203,34 +2430,19 @@ pub fn flash_button_feedback(fonts: &Fonts, text: &str, btn: FooterBtn) {
     fill_round_rect(&mut pm, 0.0, 0.0, btn_w as f32, btn_h as f32, 10.0, Some(bg), None);
     draw_centered_bold_cjk(&mut pm, fonts, 24.0, 0.0, 0.0, btn_w as f32, btn_h as f32, text, fg);
 
-    let stride_bytes = (STRIDE_PX * 4) as usize;
-    let row_bytes = (btn_w * 4) as usize;
-    let src = pm.data();
+    let (fb_top, fb_left, fb_w, fb_h) = {
+        let mut guard = fb_device().lock().unwrap();
+        let dev = &mut *guard;
+        ensure_fb_open(dev);
+        let rect = blit_subpixmap_to_mirror(dev, &pm, 0, 0, x0, y_b0, btn_w, btn_h);
+        flush_mirror_rect(dev, rect.0, rect.1, rect.2, rect.3);
+        rect
+    };
 
-    let mut guard = fb_device().lock().unwrap();
-    let dev = &mut *guard;
-    open_fb_if_needed(dev);
-
-    if dev.mirror_valid {
-        for row in 0..(btn_h as usize) {
-            let y = y_b0 as usize + row;
-            let d0 = y * stride_bytes + (x0 as usize) * 4;
-            let s0 = row * row_bytes;
-            dev.mirror[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
-        }
-        let band_start = (y_b0 as usize) * stride_bytes;
-        let band_end = ((y_b0 + btn_h) as usize) * stride_bytes;
-        flush_mirror_band(dev, band_start, band_end);
-    } else if let Some(ref mut fb) = dev.file {
-        for row in 0..btn_h {
-            let off = ((y_b0 + row) as u64) * (stride_bytes as u64) + (x0 as u64) * 4;
-            let s0 = (row as usize) * row_bytes;
-            let _ = fb.seek(SeekFrom::Start(off));
-            let _ = fb.write_all(&src[s0..s0 + row_bytes]);
-        }
+    if fb_w == 0 || fb_h == 0 {
+        return;
     }
-
-    let rect_arg = format!("top={},left={},width={},height={}", y_b0, x0, btn_w, btn_h);
+    let rect_arg = format!("top={},left={},width={},height={}", fb_top, fb_left, fb_w, fb_h);
     let _ = Command::new(FBINK_BIN)
         .args(["-q", "-s", &rect_arg, "-W", "DU"])
         .status();
