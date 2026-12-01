@@ -468,6 +468,7 @@ pub fn compute_work_progress(
     }
 }
 
+#[cfg(test)]
 pub fn resolve_knock_popup(
     cfg: &WorkModeConfig,
     prog: &WorkProgress,

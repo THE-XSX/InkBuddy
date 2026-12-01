@@ -11,6 +11,7 @@
 点击下方链接即可在浏览器中直接打开 **InkBuddy 交互宣传片 & 真实比例 Kobo 模拟器**（支持自动播放 6 幕宣传片，也可直接点击屏幕内的木鱼、宠物切换、QWERTY 键盘与健康打卡圆点）：
 
 - 🌐 **网页在线交互（即点即开）**：[点击进入 InkBuddy 交互宣传片](https://htmlpreview.github.io/?https://github.com/THE-XSX/InkBuddy/blob/main/docs/index.html)
+- 📦 **KOReader 插件直装包下载**：[国内加速下载 inkbuddy.koplugin.zip](https://gh-proxy.com/https://github.com/THE-XSX/InkBuddy/releases/latest/download/inkbuddy.koplugin.zip) / [GitHub Releases](https://github.com/THE-XSX/InkBuddy/releases/latest/download/inkbuddy.koplugin.zip)
 
 ---
 
@@ -55,7 +56,7 @@
 - **E-Ink 专属渲染与安全退出**
   - 使用 `tiny-skia` + `ab_glyph` 纯 Rust 软渲染，高对比灰度配色与字体覆盖增强
   - 利用 `fbink` 的区域刷新（`GC16` / `DU`）减少全屏闪烁
-  - 支持点击「返回阅读」或按下设备电源键退出，并通过 [weather_mode.sh](weather_mode.sh) 清理 Wi-Fi 并恢复 Nickel 阅读系统
+  - 支持点击「返回阅读」或按下设备电源键退出，并通过 [inkbuddy.sh](inkbuddy.sh) 清理 Wi-Fi 并恢复 Nickel 阅读系统
 
 ---
 
@@ -65,16 +66,23 @@
 .
 ├── Cargo.toml             # Rust 依赖与体积优化发布配置
 ├── Cargo.lock             # 锁定依赖版本
-├── weather_mode.sh        # Kobo 设备端启动与退出恢复脚本（暂停/重启 Nickel）
+├── build.rs               # 编译期嵌入 assets/pets/ 桌宠矢量资产
+├── inkbuddy.sh            # Kobo 设备端启动与退出恢复脚本（暂停/重启 Nickel）
 ├── ui_preview.html        # 早期浏览器端 UI 布局与视觉调优预览页
+├── assets/
+│   └── pets/              # 独立桌宠矢量资产（manifest.json 与各宠物 JSON）
+├── scripts/
+│   └── sync_pets.py       # 同步 assets/pets/ 到网页端 docs/pets.js
 ├── docs/
 │   ├── index.html         # 交互式产品宣传片 & Kobo 模拟器网页（支持 GitHub Pages）
+│   ├── pets.js            # 自动生成的网页端桌宠矢量数据包
 │   └── images/            # README 展示用实机渲染示意图
 └── src/
     ├── main.rs            # 主事件循环、界面状态机与 CLI 工具入口
+    ├── pets.rs            # 桌宠矢量路径预编译与 tiny-skia 渲染器
     ├── weather.rs         # 天气/定位 API 请求、配置持久化与本地城市检索
     ├── render.rs          # 天气看板、城市编辑页与时钟界面渲染 + Framebuffer/FBInk 输出
-    ├── input.rs           # Linux evdev 触控与电源键事件监听
+    ├── input.rs           # Linux evdev 触控与电源键事件监听（动态休眠）
     ├── work_mode.rs       # 牛马模式业务逻辑、日薪计算、木鱼与提醒状态机
     ├── work_ui.rs         # 牛马模式时钟、全屏提醒与三标签设置界面渲染及命中测试
     └── china_cities.tsv   # 内置中国城市与区县坐标索引数据
@@ -121,23 +129,37 @@ target/armv7-unknown-linux-musleabihf/release/inkbuddy
 
 ## 安装与部署
 
-### 方式一：使用 `KoboRoot.tgz` 一键安装（推荐）
+### 方式一：KOReader 插件直装（开箱即用，免重启）
+
+无需 `KoboRoot.tgz`、无需 NickelMenu、也不用重启 Kobo（`inkbuddy.koplugin.zip` 已内置 `inkbuddy` 二进制）：
+
+1. 下载 [inkbuddy.koplugin.zip（国内加速）](https://gh-proxy.com/https://github.com/THE-XSX/InkBuddy/releases/latest/download/inkbuddy.koplugin.zip)（或从 [GitHub Releases](https://github.com/THE-XSX/InkBuddy/releases/latest/download/inkbuddy.koplugin.zip) 下载），直接解压到设备 `.adds/koreader/plugins/`，确保目录结构为：
+   ```text
+   .adds/koreader/plugins/inkbuddy.koplugin/
+   ├── _meta.lua
+   ├── main.lua
+   └── bin/
+       └── inkbuddy
+   ```
+2. 重启 KOReader 后，在顶部菜单「**工具 → InkBuddy 墨捏牛**」即可一键打开，点击「返回阅读」或按电源键即可无缝回到当前书页（不会断开 KOReader 的 Wi-Fi）。
+
+### 方式二：使用 `KoboRoot.tgz` 一键安装（原生 NickelMenu 入口）
 
 1. 确保设备已安装 **KOReader** 与 **NickelMenu**。
-2. 从 GitHub Releases 下载 `KoboRoot.tgz`（**不要在电脑上解压**）。
+2. 从 [GitHub Releases](https://github.com/THE-XSX/InkBuddy/releases/latest/download/KoboRoot.tgz)（或[国内加速下载](https://gh-proxy.com/https://github.com/THE-XSX/InkBuddy/releases/latest/download/KoboRoot.tgz)）下载 `KoboRoot.tgz`（**不要在电脑上解压**）。
 3. 将 Kobo 通过 USB 连接电脑，把 `KoboRoot.tgz` 放入设备根目录下的隐藏文件夹 `.kobo/` 中（即 `.kobo/KoboRoot.tgz`）。
 4. 安全弹出并拔掉数据线，Kobo 会自动重启完成安装，并在主界面 NickelMenu 菜单中自动生成「`InkBuddy 墨捏牛`」入口（不会覆盖已有个人配置与统计数据）。
 
-### 方式二：手动部署
+### 方式三：手动部署（NickelMenu）
 
-1. 将编译好的二进制文件 `inkbuddy` 与启动脚本 [weather_mode.sh](weather_mode.sh) 放入 Kobo 的：
+1. 将编译好的二进制文件 `inkbuddy` 与启动脚本 [inkbuddy.sh](inkbuddy.sh) 放入 Kobo 的：
    ```text
    /mnt/onboard/.adds/alpine/
    ```
-   （确保 `weather_mode.sh` 为 LF 换行并具有可执行权限 `chmod +x`。）
-2. 通过 **NickelMenu** 或 SSH 启动 `weather_mode.sh`。例如在 `.adds/nm/inkbuddy` 中添加：
+   （确保 `inkbuddy.sh` 为 LF 换行并具有可执行权限 `chmod +x`。）
+2. 通过 **NickelMenu** 或 SSH 启动 `inkbuddy.sh`。例如在 `.adds/nm/inkbuddy` 中添加：
    ```text
-   menu_item :main :InkBuddy 墨捏牛 :cmd_spawn :quiet :/mnt/onboard/.adds/alpine/weather_mode.sh
+   menu_item :main :InkBuddy 墨捏牛 :cmd_spawn :quiet :/mnt/onboard/.adds/alpine/inkbuddy.sh
    ```
 3. 启动后，脚本会自动接管环境并暂停 Nickel，将程序拷贝至 `/tmp/inkbuddy` 运行（避免占用 `/mnt/onboard` 影响 USB 挂载）；退出时自动清理 Wi-Fi 模块并恢复 Nickel。
 

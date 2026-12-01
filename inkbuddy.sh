@@ -2,14 +2,14 @@
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 if [ "${SCRIPT_DIR}" != "/tmp" ]; then
-    cp -pf "$0" "/tmp/weather_mode.sh"
-    chmod 755 "/tmp/weather_mode.sh"
-    exec "/tmp/weather_mode.sh" "$@"
+    cp -pf "$0" "/tmp/inkbuddy.sh"
+    chmod 755 "/tmp/inkbuddy.sh"
+    exec "/tmp/inkbuddy.sh" "$@"
 fi
 
 APP_DIR="/mnt/onboard/.adds/alpine"
 BIN="${APP_DIR}/inkbuddy"
-PID_FILE="/tmp/weather_mode.pid"
+PID_FILE="/tmp/inkbuddy.pid"
 FBINK="/mnt/onboard/.adds/koreader/fbink"
 FONT_CJK="/mnt/onboard/.adds/koreader/fonts/noto/NotoSansCJKsc-Regular.otf"
 
