@@ -11,8 +11,6 @@
 点击下方链接即可在浏览器中直接打开 **InkBuddy 交互宣传片 & 真实比例 Kobo 模拟器**（支持自动播放 6 幕宣传片，也可直接点击屏幕内的木鱼、宠物切换、QWERTY 键盘与健康打卡圆点）：
 
 - 🌐 **网页在线交互（即点即开）**：[点击进入 InkBuddy 交互宣传片](https://htmlpreview.github.io/?https://github.com/THE-XSX/InkBuddy/blob/main/docs/index.html)
-- 📄 **GitHub Pages 地址**（在仓库 `Settings → Pages` 选择 `main` 分支 `/docs` 目录后生效）：[https://the-xsx.github.io/InkBuddy/](https://the-xsx.github.io/InkBuddy/)
-- 💻 **本地打开**：克隆仓库后直接双击打开 [docs/index.html](docs/index.html)
 
 ---
 
