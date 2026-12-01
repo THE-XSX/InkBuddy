@@ -1,6 +1,6 @@
 # InkBuddy · 墨捏牛
 
-**InkBuddy（墨捏牛）** 是一个专为 **Kobo 墨水屏阅读器** 打造的纯 Rust 桌面天气看板与桌面时钟伴侣应用（默认适配 `758×1024` 分辨率，如 Kobo Clara HD / Clara 2E / Clara BW 等机型）。
+**InkBuddy（墨捏牛）** 是一个专为 **Kobo 墨水屏阅读器** 打造的纯 Rust 桌面天气看板与桌面时钟伴侣应用（默认适配 `758×1024` 分辨率,当前只在Kobo Nia中使用测试过-2026/12/01）。
 
 应用直接渲染灰度位图并写入 Linux Framebuffer（`/dev/fb0`），结合 `fbink` 实现针对 E-Ink 屏幕优化的局部刷新与全刷去残影体验，同时内置可触控的城市切换、桌面时钟以及趣味「牛马模式」（下班倒计时、实时日薪估算、木鱼敲击桌宠与健康提醒）。
 
@@ -159,4 +159,4 @@ KOBO_DUMP_DIR=ui_shots cargo test test_render_ui_previews
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源。
