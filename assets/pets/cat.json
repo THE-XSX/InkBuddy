@@ -1,0 +1,377 @@
+{
+  "id": "cat",
+  "name": "小猫",
+  "knock_bob": 4.0,
+  "hand": [56.0, 22.0],
+  "shapes": [
+    {
+      "type": "path",
+      "d": "M -40 58 C -66 58 -80 34 -72 12 C -69 4 -58 2 -54 10 C -51 17 -60 22 -58 34 C -56 44 -46 46 -38 46 Z",
+      "fill": "paper"
+    },
+    {
+      "type": "path",
+      "d": "M -72 12 C -69 4 -58 2 -54 10 C -53 13 -56 17 -58 20 C -64 19 -70 16 -72 12 Z",
+      "fill": "surface_key"
+    },
+    {
+      "type": "path",
+      "d": "M -70 30 Q -63 29 -58 33",
+      "fill": "none",
+      "stroke": "ink_muted",
+      "stroke_width": 3.2
+    },
+    {
+      "type": "path",
+      "d": "M -40 58 C -66 58 -80 34 -72 12 C -69 4 -58 2 -54 10 C -51 17 -60 22 -58 34 C -56 44 -46 46 -38 46 Z",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 3.8
+    },
+    {
+      "type": "path",
+      "d": "M -38 14 C -46 32 -48 74 -18 75 L 18 75 C 48 74 46 32 38 14 C 32 6 -32 6 -38 14 Z",
+      "fill": "paper",
+      "stroke": "ink",
+      "stroke_width": 4.2
+    },
+    {
+      "type": "ellipse",
+      "cx": 0.0,
+      "cy": 49.0,
+      "rx": 24.0,
+      "ry": 19.0,
+      "fill": "surface"
+    },
+    {
+      "type": "path",
+      "d": "M -33 12 Q 0 24 33 12 L 35 19 Q 0 31 -35 19 Z",
+      "fill": "ink_sub",
+      "stroke": "ink",
+      "stroke_width": 2.6
+    },
+    {
+      "type": "circle",
+      "cx": 0.0,
+      "cy": 29.0,
+      "r": 9.0,
+      "fill": "surface_key",
+      "stroke": "ink",
+      "stroke_width": 3.2
+    },
+    {
+      "type": "path",
+      "d": "M -4 24 Q 0 22 4 24",
+      "fill": "none",
+      "stroke": "paper",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "circle",
+      "cx": 0.0,
+      "cy": 31.5,
+      "r": 2.1,
+      "fill": "ink"
+    },
+    {
+      "type": "line",
+      "x1": 0.0,
+      "y1": 33.0,
+      "x2": 0.0,
+      "y2": 38.0,
+      "stroke": "ink",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "round_rect",
+      "x": -28.0,
+      "y": 63.0,
+      "w": 20.0,
+      "h": 13.0,
+      "r": 6.5,
+      "fill": "paper",
+      "stroke": "ink",
+      "stroke_width": 3.4
+    },
+    {
+      "type": "line",
+      "x1": -21.0,
+      "y1": 71.0,
+      "x2": -21.0,
+      "y2": 76.0,
+      "stroke": "ink",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "line",
+      "x1": -15.0,
+      "y1": 71.0,
+      "x2": -15.0,
+      "y2": 76.0,
+      "stroke": "ink",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "round_rect",
+      "x": 8.0,
+      "y": 63.0,
+      "w": 20.0,
+      "h": 13.0,
+      "r": 6.5,
+      "fill": "paper",
+      "stroke": "ink",
+      "stroke_width": 3.4
+    },
+    {
+      "type": "line",
+      "x1": 15.0,
+      "y1": 71.0,
+      "x2": 15.0,
+      "y2": 76.0,
+      "stroke": "ink",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "line",
+      "x1": 21.0,
+      "y1": 71.0,
+      "x2": 21.0,
+      "y2": 76.0,
+      "stroke": "ink",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "path",
+      "d": "M 30 15 C 42 13 58 14 60 22 C 62 30 46 33 30 30",
+      "fill": "paper",
+      "stroke": "ink",
+      "stroke_width": 3.8
+    },
+    {
+      "type": "line",
+      "x1": 54.0,
+      "y1": 19.0,
+      "x2": 59.0,
+      "y2": 19.0,
+      "stroke": "ink",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "line",
+      "x1": 54.0,
+      "y1": 25.0,
+      "x2": 59.0,
+      "y2": 25.0,
+      "stroke": "ink",
+      "stroke_width": 2.2
+    },
+    {
+      "type": "path",
+      "d": "M -47 -34 C -52 -58 -52 -84 -42 -90 C -34 -94 -19 -76 -12 -60 Z",
+      "fill": "paper",
+      "stroke": "ink",
+      "stroke_width": 4.0
+    },
+    {
+      "type": "path",
+      "d": "M -42 -46 C -45 -61 -45 -76 -39 -80 C -34 -82 -25 -71 -21 -60 Z",
+      "fill": "surface_key"
+    },
+    {
+      "type": "path",
+      "d": "M 47 -34 C 52 -58 52 -84 42 -90 C 34 -94 19 -76 12 -60 Z",
+      "fill": "paper",
+      "stroke": "ink",
+      "stroke_width": 4.0
+    },
+    {
+      "type": "path",
+      "d": "M 42 -46 C 45 -61 45 -76 39 -80 C 34 -82 25 -71 21 -60 Z",
+      "fill": "surface_key"
+    },
+    {
+      "type": "path",
+      "d": "M -50 -26 C -52 -52 -32 -66 0 -66 C 32 -66 52 -52 50 -26 C 54 -2 38 16 0 16 C -38 16 -54 -2 -50 -26 Z",
+      "fill": "paper"
+    },
+    {
+      "type": "path",
+      "d": "M -46 -4 C -36 12 -16 15 0 15 C 16 15 36 12 46 -4 C 34 8 16 10 0 10 C -16 10 -34 8 -46 -4 Z",
+      "fill": "surface"
+    },
+    {
+      "type": "round_rect",
+      "x": -2.2,
+      "y": -64.0,
+      "w": 4.4,
+      "h": 13.0,
+      "r": 2.2,
+      "fill": "ink_muted"
+    },
+    {
+      "type": "path",
+      "d": "M -13 -62 C -10 -63 -8 -57 -9 -52 C -10 -50 -13 -51 -14 -54 C -15 -57 -15 -61 -13 -62 Z",
+      "fill": "ink_muted"
+    },
+    {
+      "type": "path",
+      "d": "M 13 -62 C 10 -63 8 -57 9 -52 C 10 -50 13 -51 14 -54 C 15 -57 15 -61 13 -62 Z",
+      "fill": "ink_muted"
+    },
+    {
+      "type": "path",
+      "d": "M -50 -26 C -52 -52 -32 -66 0 -66 C 32 -66 52 -52 50 -26 C 54 -2 38 16 0 16 C -38 16 -54 -2 -50 -26 Z",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 4.2
+    },
+    {
+      "type": "ellipse",
+      "cx": -32.0,
+      "cy": -16.0,
+      "rx": 6.5,
+      "ry": 3.8,
+      "fill": "surface_key"
+    },
+    {
+      "type": "ellipse",
+      "cx": 32.0,
+      "cy": -16.0,
+      "rx": 6.5,
+      "ry": 3.8,
+      "fill": "surface_key"
+    },
+    {
+      "type": "path",
+      "d": "M -38 -17 Q -52 -21 -64 -18",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 2.4
+    },
+    {
+      "type": "path",
+      "d": "M -38 -8 Q -52 -8 -63 -4",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 2.4
+    },
+    {
+      "type": "path",
+      "d": "M 38 -17 Q 52 -21 64 -18",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 2.4
+    },
+    {
+      "type": "path",
+      "d": "M 38 -8 Q 52 -8 63 -4",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 2.4
+    },
+    {
+      "type": "path",
+      "d": "M -4.5 -16 L 4.5 -16 L 0 -11 Z",
+      "fill": "ink_sub",
+      "stroke": "ink",
+      "stroke_width": 1.6
+    },
+    {
+      "type": "line",
+      "x1": 0.0,
+      "y1": -11.0,
+      "x2": 0.0,
+      "y2": -7.0,
+      "stroke": "ink",
+      "stroke_width": 2.6
+    },
+    {
+      "type": "path",
+      "when": "idle",
+      "d": "M -10 -7 Q -5 -1 0 -7 Q 5 -1 10 -7",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 2.8
+    },
+    {
+      "type": "path",
+      "when": "knock",
+      "d": "M -5 -6 Q 0 3 5 -6 Z",
+      "fill": "surface_key",
+      "stroke": "ink",
+      "stroke_width": 2.4
+    },
+    {
+      "type": "path",
+      "when": "knock",
+      "d": "M -10 -8 Q -5 -2 0 -8 Q 5 -2 10 -8",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 2.8
+    },
+    {
+      "type": "circle",
+      "when": "idle",
+      "cx": -21.0,
+      "cy": -29.0,
+      "r": 6.8,
+      "fill": "ink"
+    },
+    {
+      "type": "circle",
+      "when": "idle",
+      "cx": -23.2,
+      "cy": -31.6,
+      "r": 2.5,
+      "fill": "paper"
+    },
+    {
+      "type": "circle",
+      "when": "idle",
+      "cx": -18.5,
+      "cy": -26.5,
+      "r": 1.1,
+      "fill": "paper"
+    },
+    {
+      "type": "circle",
+      "when": "idle",
+      "cx": 21.0,
+      "cy": -29.0,
+      "r": 6.8,
+      "fill": "ink"
+    },
+    {
+      "type": "circle",
+      "when": "idle",
+      "cx": 18.8,
+      "cy": -31.6,
+      "r": 2.5,
+      "fill": "paper"
+    },
+    {
+      "type": "circle",
+      "when": "idle",
+      "cx": 23.5,
+      "cy": -26.5,
+      "r": 1.1,
+      "fill": "paper"
+    },
+    {
+      "type": "path",
+      "when": "knock",
+      "d": "M -29 -27 Q -21 -37 -13 -27",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 3.8
+    },
+    {
+      "type": "path",
+      "when": "knock",
+      "d": "M 13 -27 Q 21 -37 29 -27",
+      "fill": "none",
+      "stroke": "ink",
+      "stroke_width": 3.8
+    }
+  ]
+}

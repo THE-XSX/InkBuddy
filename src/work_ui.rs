@@ -1,11 +1,12 @@
 use crate::render::{
     draw_battery_icon, draw_bold_cjk, draw_bold_num, draw_centered_bold_cjk,
     draw_centered_bold_num, draw_clock_icon, draw_droplet_icon, draw_qwerty_keyboard,
-    fill_circle, fill_round_rect, fit_text_size, gray_paint, hit_test_qwerty, measure_text,
-    stroke_line, stroke_line_butt, truncate_text, Fonts, QwertyAction, RectF, CONTENT_W, HEIGHT,
-    INK, INK_DISABLED, INK_MUTED, INK_SUB, LINE_LIGHT, MARGIN, PAPER, SURFACE, SURFACE_KEY, WIDTH,
+    fill_circle, fill_rect, fill_round_rect, fit_text_size, gray_paint, hit_test_qwerty,
+    measure_text, read_battery_cached, stroke_line, stroke_line_butt, truncate_text, Fonts,
+    QwertyAction, RectF, CONTENT_W, HEIGHT, INK, INK_DISABLED, INK_MUTED, INK_SUB, LINE_LIGHT,
+    MARGIN, PAPER, SURFACE, SURFACE_KEY, WIDTH,
 };
-use crate::weather::{read_battery_info, wmo_desc, WeatherData};
+use crate::weather::{wmo_desc, WeatherData};
 use crate::work_mode::{
     compute_work_progress, format_amount_compact, format_duration_cn, format_hm,
     format_money_delta, format_thousands_yuan, get_reminder_display_copy, FullscreenMode,
@@ -102,9 +103,61 @@ pub(crate) fn draw_clock_footer_bar(pm: &mut Pixmap, fonts: &Fonts, work_enabled
         let r = clock_footer_rect(i);
         let bg = if active { INK } else { SURFACE };
         let fg = if active { PAPER } else { INK };
-        fill_round_rect(pm, r.x, r.y, r.w, r.h, 12.0, Some(bg), None);
+        let border = if active { None } else { Some((LINE_LIGHT, 1.2)) };
+        fill_round_rect(pm, r.x, r.y, r.w, r.h, 12.0, Some(bg), border);
         draw_centered_bold_cjk(pm, fonts, 22.0, r.x, r.y, r.w, r.h, label, fg);
     }
+}
+
+pub const RECT_FS_KEGEL_DOTS: (u32, u32, u32, u32) = (612, 110, 538, 120);
+
+pub fn redraw_pet_stage_inplace(
+    pm: &mut Pixmap,
+    fonts: &Fonts,
+    cfg: &WorkModeConfig,
+    rt: &WorkRuntime,
+) {
+    let r = clock_pet_stage_rect();
+    fill_rect(pm, r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, PAPER);
+    draw_pet_stage_2_0(pm, fonts, cfg, rt);
+}
+
+pub fn redraw_reminder_strip_inplace(
+    pm: &mut Pixmap,
+    fonts: &Fonts,
+    cfg: &WorkModeConfig,
+    rt: &WorkRuntime,
+    now: DateTime<FixedOffset>,
+) {
+    let r = clock_reminder_rect();
+    fill_rect(pm, r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, PAPER);
+    let prog = compute_work_progress(cfg, now, rt.stats.extra_salary_earned);
+    draw_reminder_strip_2_0(pm, fonts, cfg, rt, &prog);
+}
+
+pub fn redraw_hero_inplace(
+    pm: &mut Pixmap,
+    fonts: &Fonts,
+    cfg: &WorkModeConfig,
+    rt: &WorkRuntime,
+    now: DateTime<FixedOffset>,
+) {
+    let r = work_hero_rect();
+    fill_rect(pm, r.x, r.y + 1.0, r.w, r.h - 1.0, PAPER);
+    let prog = compute_work_progress(cfg, now, rt.stats.extra_salary_earned);
+    draw_work_hero(pm, fonts, cfg, rt, &prog);
+}
+
+pub fn redraw_kegel_dots_inplace(pm: &mut Pixmap, fonts: &Fonts, rt: &WorkRuntime) {
+    let (top, left, width, height) = RECT_FS_KEGEL_DOTS;
+    fill_rect(pm, left as f32, top as f32, width as f32, height as f32, INK);
+    draw_kegel_dots_block(pm, fonts, rt);
+}
+
+pub fn redraw_fs_timer_inplace(pm: &mut Pixmap, fonts: &Fonts, cfg: &WorkModeConfig, rt: &WorkRuntime) {
+    let (top, left, width, height) = crate::render::RECT_FS_TIMER;
+    fill_rect(pm, left as f32, top as f32, width as f32, height as f32, INK);
+    draw_fs_timer_badge(pm, fonts, cfg, rt);
 }
 
 pub fn render_work_clock_2_0(
@@ -146,6 +199,16 @@ pub fn render_work_clock_2_0(
         let toast_h = 46.0f32;
         let toast_x = (WIDTH as f32 - toast_w) * 0.5;
         let toast_y = 892.0f32;
+        fill_round_rect(
+            &mut pm,
+            toast_x - 3.0,
+            toast_y - 3.0,
+            toast_w + 6.0,
+            toast_h + 6.0,
+            (toast_h + 6.0) * 0.5,
+            Some(PAPER),
+            None,
+        );
         fill_round_rect(
             &mut pm,
             toast_x,
@@ -191,7 +254,7 @@ fn draw_work_topbar(
     let date_str = format!("·  {}月{}日 {}", now.month(), now.day(), wk);
     draw_bold_cjk(pm, fonts, 21.0, MARGIN + tw + 10.0, 18.0, &date_str, INK_SUB);
 
-    let bat = read_battery_info();
+    let bat = read_battery_cached();
     let bat_x = WIDTH as f32 - MARGIN - 34.0;
     draw_battery_icon(pm, bat_x, 20.0, bat.percent, bat.charging);
 
@@ -228,26 +291,38 @@ fn draw_eink_progress_bar(
     y: f32,
     w: f32,
     h: f32,
-    r: f32,
+    _r: f32,
     progress: f32,
     fsz: f32,
 ) {
-    fill_round_rect(pm, x, y, w, h, r, Some(SURFACE), None);
     let pct = (progress * 100.0).round().clamp(0.0, 100.0) as i32;
-    let fill_w = (w * progress).clamp(0.0, w);
-    if fill_w >= 4.0 {
-        fill_round_rect(pm, x, y, fill_w, h, r.min(fill_w * 0.5), Some(INK), None);
-    }
-    fill_round_rect(pm, x, y, w, h, r, None, Some((INK, 2.0)));
-
     let left_txt = format!("已搬砖 {}%", pct);
     let right_txt = format!("剩余 {}%", 100 - pct);
-    let left_color = if pct >= 34 { PAPER } else { INK };
-    let right_color = if pct >= 82 { PAPER } else { INK_MUTED };
-    let ty = y + (h - fsz) * 0.5 - fsz * 0.08;
-    draw_bold_cjk(pm, fonts, fsz, x + 14.0, ty, &left_txt, left_color);
+
+    // 1. Top label row (black text on white, never collides with fill bar)
+    let label_y = y - 4.0;
+    draw_bold_cjk(pm, fonts, fsz, x + 2.0, label_y, &left_txt, INK);
     let rw = measure_text(&fonts.cjk_bold, &fonts.bold, fsz, &right_txt);
-    draw_bold_cjk(pm, fonts, fsz, x + w - 14.0 - rw, ty, &right_txt, right_color);
+    draw_bold_cjk(pm, fonts, fsz, x + w - 2.0 - rw, label_y, &right_txt, INK_MUTED);
+
+    // 2. Slim bottom track + quartile tick marks
+    let bar_h = (h * 0.42).clamp(11.0, 16.0);
+    let bar_y = y + h - bar_h;
+    let bar_r = bar_h * 0.5;
+    fill_round_rect(pm, x, bar_y, w, bar_h, bar_r, Some(SURFACE), None);
+
+    let fill_w = (w * progress).clamp(0.0, w);
+    if fill_w >= 4.0 {
+        fill_round_rect(pm, x, bar_y, fill_w, bar_h, bar_r.min(fill_w * 0.5), Some(INK), None);
+    }
+
+    for q in [0.25f32, 0.50, 0.75] {
+        let tx = x + w * q;
+        let tick_col = if tx < x + fill_w - 1.5 { PAPER } else { LINE_LIGHT };
+        stroke_line_butt(pm, tx, bar_y + 2.5, tx, bar_y + bar_h - 2.5, tick_col, 1.4);
+    }
+
+    fill_round_rect(pm, x, bar_y, w, bar_h, bar_r, None, Some((INK, 1.8)));
 }
 
 fn draw_work_hero(
@@ -508,7 +583,7 @@ fn draw_pet_stage_2_0(pm: &mut Pixmap, fonts: &Fonts, cfg: &WorkModeConfig, rt: 
     draw_bold_cjk(pm, fonts, 17.0, r.x + 20.0 + tw + 12.0, r.y + 20.0, &int_txt, INK_MUTED);
 
     let fish_cx = r.x + 480.0;
-    let fish_cy = r.y + 216.0;
+    let fish_cy = r.y + 224.0;
     if rt.knock_active && !rt.last_bubble.is_empty() {
         let btxt = truncate_text(&fonts.cjk_bold, &fonts.bold, 22.0, &rt.last_bubble, 250.0);
         let btw = measure_text(&fonts.cjk_bold, &fonts.bold, 22.0, &btxt);
@@ -538,13 +613,13 @@ fn draw_pet_stage_2_0(pm: &mut Pixmap, fonts: &Fonts, cfg: &WorkModeConfig, rt: 
     // Center Big Pet + Wooden Fish + Mallet
     fill_round_rect(pm, r.x + 90.0, r.y + 278.0, 534.0, 18.0, 9.0, Some(SURFACE), None);
     let pet_cx = r.x + 210.0;
-    let pet_cy = r.y + 194.0;
-    draw_desktop_pet_big(pm, cfg.pet_kind, pet_cx, pet_cy, rt.knock_active);
+    let pet_cy = r.y + 206.0;
+    let (hand_x, hand_y) = crate::pets::render_pet(pm, cfg.pet_kind.id(), pet_cx, pet_cy, rt.knock_active);
     draw_wooden_fish_big(pm, fish_cx, fish_cy, rt.knock_active);
     draw_mallet_big(
         pm,
-        pet_cx + 56.0,
-        pet_cy + 22.0,
+        hand_x,
+        hand_y,
         fish_cx - 10.0,
         fish_cy - 52.0,
         rt.knock_active,
@@ -667,160 +742,6 @@ fn draw_mallet_big(
     stroke_line(pm, hand_x, hand_y, hx, hy, INK, 5.5);
     fill_circle(pm, hx, hy, 12.5, Some(INK), None);
     fill_circle(pm, hx - 3.0, hy - 3.0, 3.4, Some(PAPER), None);
-}
-
-fn draw_desktop_pet_big(pm: &mut Pixmap, kind: PetKind, cx: f32, cy: f32, knock: bool) {
-    let bob = if knock { 4.0 } else { 0.0 };
-    let y = cy + bob;
-
-    match kind {
-        PetKind::Ox => {
-            // Tail
-            let mut tpb = PathBuilder::new();
-            tpb.move_to(cx - 44.0, y + 46.0);
-            tpb.quad_to(cx - 76.0, y + 30.0, cx - 68.0, y + 8.0);
-            if let Some(tp) = tpb.finish() {
-                let st = Stroke {
-                    width: 3.8,
-                    line_cap: LineCap::Round,
-                    ..Stroke::default()
-                };
-                pm.stroke_path(&tp, &gray_paint(INK), &st, Transform::identity(), None);
-            }
-            fill_circle(pm, cx - 68.0, y + 6.0, 6.0, Some(INK), None);
-
-            // Body
-            fill_round_rect(pm, cx - 46.0, y + 10.0, 92.0, 66.0, 30.0, Some(PAPER), Some((INK, 4.2)));
-            // Tie knot + blade
-            let mut tie = PathBuilder::new();
-            tie.move_to(cx, y + 22.0);
-            tie.line_to(cx - 9.0, y + 48.0);
-            tie.line_to(cx, y + 62.0);
-            tie.line_to(cx + 9.0, y + 48.0);
-            tie.close();
-            if let Some(tp) = tie.finish() {
-                pm.fill_path(&tp, &gray_paint(INK), FillRule::Winding, Transform::identity(), None);
-            }
-            fill_round_rect(pm, cx - 6.0, y + 16.0, 12.0, 8.0, 3.0, Some(INK), None);
-            // Hooves
-            fill_round_rect(pm, cx - 35.0, y + 62.0, 22.0, 16.0, 6.0, Some(INK), None);
-            fill_round_rect(pm, cx + 13.0, y + 62.0, 22.0, 16.0, 6.0, Some(INK), None);
-            // Right arm holding mallet
-            fill_round_rect(pm, cx + 32.0, y + 16.0, 28.0, 16.0, 8.0, Some(PAPER), Some((INK, 3.8)));
-
-            // Ears
-            fill_round_rect(pm, cx - 70.0, y - 46.0, 25.0, 16.0, 8.0, Some(SURFACE), Some((INK, 3.8)));
-            fill_round_rect(pm, cx + 45.0, y - 46.0, 25.0, 16.0, 8.0, Some(SURFACE), Some((INK, 3.8)));
-
-            // Horns
-            for side in [-1.0f32, 1.0f32] {
-                let mut hp = PathBuilder::new();
-                hp.move_to(cx + side * 36.0, y - 56.0);
-                hp.quad_to(cx + side * 54.0, y - 88.0, cx + side * 26.0, y - 90.0);
-                hp.quad_to(cx + side * 32.0, y - 73.0, cx + side * 18.0, y - 62.0);
-                hp.close();
-                if let Some(p) = hp.finish() {
-                    pm.fill_path(&p, &gray_paint(SURFACE_KEY), FillRule::Winding, Transform::identity(), None);
-                    let st = Stroke { width: 3.8, line_join: LineJoin::Round, ..Stroke::default() };
-                    pm.stroke_path(&p, &gray_paint(INK), &st, Transform::identity(), None);
-                }
-            }
-
-            // Head
-            fill_round_rect(pm, cx - 52.0, y - 66.0, 104.0, 88.0, 38.0, Some(PAPER), Some((INK, 4.2)));
-            // Snout
-            fill_round_rect(pm, cx - 34.0, y - 14.0, 68.0, 32.0, 16.0, Some(SURFACE), Some((INK, 3.2)));
-            fill_circle(pm, cx - 14.0, y + 2.0, 4.0, Some(INK), None);
-            fill_circle(pm, cx + 14.0, y + 2.0, 4.0, Some(INK), None);
-
-            draw_pet_eyes_big(pm, cx, y - 33.0, knock);
-        }
-        PetKind::Cat => {
-            // Tail
-            let mut tpb = PathBuilder::new();
-            tpb.move_to(cx - 42.0, y + 54.0);
-            tpb.cubic_to(cx - 78.0, y + 48.0, cx - 76.0, y + 4.0, cx - 56.0, y + 10.0);
-            if let Some(tp) = tpb.finish() {
-                let st = Stroke { width: 6.2, line_cap: LineCap::Round, ..Stroke::default() };
-                pm.stroke_path(&tp, &gray_paint(INK), &st, Transform::identity(), None);
-            }
-            // Body
-            fill_round_rect(pm, cx - 44.0, y + 10.0, 88.0, 66.0, 30.0, Some(PAPER), Some((INK, 4.2)));
-            // Bell collar
-            stroke_line(pm, cx - 30.0, y + 18.0, cx + 30.0, y + 18.0, INK, 4.2);
-            fill_circle(pm, cx, y + 27.0, 8.5, Some(SURFACE_KEY), Some((INK, 3.0)));
-            // Arm
-            fill_round_rect(pm, cx + 30.0, y + 16.0, 28.0, 16.0, 8.0, Some(PAPER), Some((INK, 3.8)));
-            // Ears
-            for side in [-1.0f32, 1.0f32] {
-                let mut ep = PathBuilder::new();
-                ep.move_to(cx + side * 16.0, y - 62.0);
-                ep.line_to(cx + side * 46.0, y - 90.0);
-                ep.line_to(cx + side * 48.0, y - 40.0);
-                ep.close();
-                if let Some(p) = ep.finish() {
-                    pm.fill_path(&p, &gray_paint(PAPER), FillRule::Winding, Transform::identity(), None);
-                    let st = Stroke { width: 4.2, line_join: LineJoin::Round, ..Stroke::default() };
-                    pm.stroke_path(&p, &gray_paint(INK), &st, Transform::identity(), None);
-                }
-            }
-            // Head
-            fill_round_rect(pm, cx - 52.0, y - 66.0, 104.0, 84.0, 38.0, Some(PAPER), Some((INK, 4.2)));
-            // Whiskers
-            stroke_line(pm, cx - 60.0, y - 20.0, cx - 36.0, y - 16.0, INK, 2.6);
-            stroke_line(pm, cx - 60.0, y - 8.0, cx - 36.0, y - 8.0, INK, 2.6);
-            stroke_line(pm, cx + 36.0, y - 16.0, cx + 60.0, y - 20.0, INK, 2.6);
-            stroke_line(pm, cx + 36.0, y - 8.0, cx + 60.0, y - 8.0, INK, 2.6);
-            // Mouth
-            fill_circle(pm, cx, y - 14.0, 3.5, Some(INK), None);
-            stroke_line(pm, cx - 9.0, y - 5.0, cx, y - 10.0, INK, 3.0);
-            stroke_line(pm, cx, y - 10.0, cx + 9.0, y - 5.0, INK, 3.0);
-
-            draw_pet_eyes_big(pm, cx, y - 30.0, knock);
-        }
-        PetKind::Capybara => {
-            // Body
-            fill_round_rect(pm, cx - 50.0, y + 8.0, 100.0, 68.0, 30.0, Some(SURFACE), Some((INK, 4.2)));
-            // Arm
-            fill_round_rect(pm, cx + 32.0, y + 16.0, 28.0, 16.0, 8.0, Some(SURFACE), Some((INK, 3.8)));
-            // Ears
-            fill_circle(pm, cx - 38.0, y - 60.0, 12.0, Some(SURFACE_KEY), Some((INK, 3.8)));
-            fill_circle(pm, cx + 38.0, y - 60.0, 12.0, Some(SURFACE_KEY), Some((INK, 3.8)));
-            // Head
-            fill_round_rect(pm, cx - 54.0, y - 62.0, 108.0, 84.0, 32.0, Some(SURFACE), Some((INK, 4.2)));
-            // Tangerine on head
-            fill_circle(pm, cx, y - 76.0, 15.0, Some(PAPER), Some((INK, 3.5)));
-            stroke_line(pm, cx, y - 91.0, cx + 7.0, y - 98.0, INK, 3.2);
-            // Snout
-            fill_round_rect(pm, cx - 24.0, y - 18.0, 48.0, 30.0, 14.0, Some(PAPER), Some((INK, 3.0)));
-            fill_circle(pm, cx - 9.0, y - 6.0, 3.2, Some(INK), None);
-            fill_circle(pm, cx + 9.0, y - 6.0, 3.2, Some(INK), None);
-            stroke_line(pm, cx, y - 2.0, cx, y + 7.0, INK, 2.8);
-
-            if knock {
-                draw_pet_eyes_big(pm, cx, y - 36.0, true);
-            } else {
-                stroke_line(pm, cx - 30.0, y - 36.0, cx - 14.0, y - 36.0, INK, 4.0);
-                stroke_line(pm, cx + 14.0, y - 36.0, cx + 30.0, y - 36.0, INK, 4.0);
-            }
-        }
-    }
-}
-
-fn draw_pet_eyes_big(pm: &mut Pixmap, cx: f32, ey: f32, knock: bool) {
-    if knock {
-        for side in [-1.0f32, 1.0f32] {
-            let ex = cx + side * 20.0;
-            stroke_line(pm, ex - 8.0, ey + 3.0, ex, ey - 5.0, INK, 4.0);
-            stroke_line(pm, ex, ey - 5.0, ex + 8.0, ey + 3.0, INK, 4.0);
-        }
-    } else {
-        for side in [-1.0f32, 1.0f32] {
-            let ex = cx + side * 20.0;
-            fill_circle(pm, ex, ey, 6.0, Some(INK), None);
-            fill_circle(pm, ex - 2.0, ey - 2.0, 2.0, Some(PAPER), None);
-        }
-    }
 }
 
 fn draw_reminder_icon(pm: &mut Pixmap, kind: ReminderKind, cx: f32, cy: f32, s: f32, color: u8) {
@@ -959,6 +880,50 @@ pub fn hit_test_fullscreen_reminder(
     None
 }
 
+fn draw_fs_timer_badge(pm: &mut Pixmap, fonts: &Fonts, cfg: &WorkModeConfig, rt: &WorkRuntime) {
+    let timer_badge = if cfg.must_confirm_reminder {
+        "必须打卡关闭".to_string()
+    } else {
+        format!("{}s 后自动返回", rt.rem_countdown_sec)
+    };
+    let tbw = measure_text(&fonts.cjk_bold, &fonts.bold, 18.0, &timer_badge) + 32.0;
+    fill_round_rect(pm, WIDTH as f32 - 30.0 - tbw, 22.0, tbw, 36.0, 18.0, None, Some((140, 1.8)));
+    draw_centered_bold_cjk(
+        pm,
+        fonts,
+        18.0,
+        WIDTH as f32 - 30.0 - tbw,
+        22.0,
+        tbw,
+        36.0,
+        &timer_badge,
+        PAPER,
+    );
+}
+
+fn draw_kegel_dots_block(pm: &mut Pixmap, fonts: &Fonts, rt: &WorkRuntime) {
+    let dr = fs_kegel_dots_rect();
+    fill_round_rect(pm, dr.x, dr.y, dr.w, dr.h, 31.0, None, Some((80, 1.8)));
+    let step = 42.0f32;
+    let x0 = dr.x + (dr.w - 9.0 * step) * 0.5;
+    let cy = dr.y + dr.h * 0.5;
+    for i in 0..10u8 {
+        let cx = x0 + (i as f32) * step;
+        if i < rt.kegel_reps {
+            fill_circle(pm, cx, cy, 13.0, Some(PAPER), None);
+        } else {
+            fill_circle(pm, cx, cy, 13.0, None, Some((PAPER, 3.0)));
+        }
+    }
+    let rep_msg = if rt.kegel_reps >= 10 {
+        "已完成 10 / 10 次！点击下方按钮收工".to_string()
+    } else {
+        format!("轻点圆点记录次数（已完成 {} / 10 次）", rt.kegel_reps)
+    };
+    let rw = measure_text(&fonts.cjk_bold, &fonts.bold, 19.0, &rep_msg);
+    draw_bold_cjk(pm, fonts, 19.0, (WIDTH as f32 - rw) * 0.5, 696.0, &rep_msg, 204);
+}
+
 pub fn render_fullscreen_reminder(
     fonts: &Fonts,
     cfg: &WorkModeConfig,
@@ -1043,24 +1008,7 @@ pub fn render_fullscreen_reminder(
 
     let top_l = format!("定时健康提醒 · {:02}:{:02}", now.hour(), now.minute());
     draw_bold_cjk(&mut pm, fonts, 21.0, 30.0, 28.0, &top_l, PAPER);
-    let timer_badge = if cfg.must_confirm_reminder {
-        "必须打卡关闭".to_string()
-    } else {
-        format!("{}s 后自动返回", rt.rem_countdown_sec)
-    };
-    let tbw = measure_text(&fonts.cjk_bold, &fonts.bold, 18.0, &timer_badge) + 32.0;
-    fill_round_rect(&mut pm, WIDTH as f32 - 30.0 - tbw, 22.0, tbw, 36.0, 18.0, None, Some((140, 1.8)));
-    draw_centered_bold_cjk(
-        &mut pm,
-        fonts,
-        18.0,
-        WIDTH as f32 - 30.0 - tbw,
-        22.0,
-        tbw,
-        36.0,
-        &timer_badge,
-        PAPER,
-    );
+    draw_fs_timer_badge(&mut pm, fonts, cfg, rt);
     stroke_line_butt(&mut pm, 30.0, 74.0, WIDTH as f32 - 30.0, 74.0, 56, 1.5);
 
     // Big white circle + icon
@@ -1079,26 +1027,7 @@ pub fn render_fullscreen_reminder(
 
     // 10-dot Kegel tracker
     if copy.has_dots {
-        let dr = fs_kegel_dots_rect();
-        fill_round_rect(&mut pm, dr.x, dr.y, dr.w, dr.h, 31.0, None, Some((80, 1.8)));
-        let step = 42.0f32;
-        let x0 = dr.x + (dr.w - 9.0 * step) * 0.5;
-        let cy = dr.y + dr.h * 0.5;
-        for i in 0..10u8 {
-            let cx = x0 + (i as f32) * step;
-            if i < rt.kegel_reps {
-                fill_circle(&mut pm, cx, cy, 13.0, Some(PAPER), None);
-            } else {
-                fill_circle(&mut pm, cx, cy, 13.0, None, Some((PAPER, 3.0)));
-            }
-        }
-        let rep_msg = if rt.kegel_reps >= 10 {
-            "已完成 10 / 10 次！点击下方按钮收工".to_string()
-        } else {
-            format!("轻点圆点记录次数（已完成 {} / 10 次）", rt.kegel_reps)
-        };
-        let rw = measure_text(&fonts.cjk_bold, &fonts.bold, 19.0, &rep_msg);
-        draw_bold_cjk(&mut pm, fonts, 19.0, (WIDTH as f32 - rw) * 0.5, 696.0, &rep_msg, 204);
+        draw_kegel_dots_block(&mut pm, fonts, rt);
     }
 
     let cta = fs_cta_rect(false);
@@ -1354,11 +1283,17 @@ fn salary_keypad_rect(idx: usize) -> RectF {
     RectF::new(lx + (c as f32) * (cw + gap), 724.0 + (r as f32) * (ch + 10.0), cw, ch)
 }
 
-fn pet_choice_rect(idx: usize) -> RectF {
+fn pet_choice_rect(idx: usize, total: usize) -> RectF {
     let right_edge = WIDTH as f32 - MARGIN - 20.0;
-    let w = 114.0;
-    let gap = 10.0;
-    let x0 = right_edge - (3.0 * w + 2.0 * gap);
+    let n = total.max(1);
+    let gap = if n <= 3 { 10.0 } else { 8.0 };
+    let max_span = 530.0f32;
+    let w = if n <= 3 {
+        114.0
+    } else {
+        ((max_span - (n - 1) as f32 * gap) / n as f32).clamp(64.0, 114.0)
+    };
+    let x0 = right_edge - (n as f32 * w + (n - 1) as f32 * gap);
     RectF::new(x0 + (idx as f32) * (w + gap), 178.0, w, 46.0)
 }
 
@@ -1690,9 +1625,10 @@ fn render_tab_schedule(pm: &mut Pixmap, fonts: &Fonts, st: &WorkSettingsState) {
 fn render_tab_pet_and_text(pm: &mut Pixmap, fonts: &Fonts, st: &WorkSettingsState) {
     fill_round_rect(pm, MARGIN, 166.0, CONTENT_W, 128.0, 14.0, Some(SURFACE), None);
     draw_bold_cjk(pm, fonts, 22.0, MARGIN + 20.0, 188.0, "桌面宠物", INK);
-    for (i, kind) in [PetKind::Ox, PetKind::Cat, PetKind::Capybara].iter().enumerate() {
-        let r = pet_choice_rect(i);
-        let active = st.cfg.pet_kind == *kind;
+    let pets = crate::pets::all_pets();
+    for (i, pet) in pets.iter().enumerate() {
+        let r = pet_choice_rect(i, pets.len());
+        let active = st.cfg.pet_kind.id() == pet.id;
         fill_round_rect(
             pm,
             r.x,
@@ -1703,15 +1639,17 @@ fn render_tab_pet_and_text(pm: &mut Pixmap, fonts: &Fonts, st: &WorkSettingsStat
             Some(if active { INK } else { PAPER }),
             if active { None } else { Some((LINE_LIGHT, 1.4)) },
         );
+        let font_sz = if pets.len() <= 4 { 20.0 } else { 18.0 };
+        let fit_lbl = truncate_text(&fonts.cjk_bold, &fonts.bold, font_sz, &pet.name, r.w - 10.0);
         draw_centered_bold_cjk(
             pm,
             fonts,
-            20.0,
+            font_sz,
             r.x,
             r.y,
             r.w,
             r.h,
-            kind.label(),
+            &fit_lbl,
             if active { PAPER } else { INK },
         );
     }
@@ -2099,9 +2037,10 @@ pub fn hit_test_work_settings(sx: u32, sy: u32, st: &WorkSettingsState) -> Optio
             }
         }
         SettingsTab::PetAndText => {
-            for (i, kind) in [PetKind::Ox, PetKind::Cat, PetKind::Capybara].iter().enumerate() {
-                if pet_choice_rect(i).contains(x, y) {
-                    return Some(WorkSettingsHit::SelectPet(*kind));
+            let pets = crate::pets::all_pets();
+            for (i, pet) in pets.iter().enumerate() {
+                if pet_choice_rect(i, pets.len()).contains(x, y) {
+                    return Some(WorkSettingsHit::SelectPet(PetKind::new(pet.id.clone())));
                 }
             }
             if knock_interval_rect(false).contains(x, y) {

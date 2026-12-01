@@ -1,4 +1,5 @@
 mod input;
+mod pets;
 mod render;
 mod weather;
 mod work_mode;
@@ -8,8 +9,8 @@ use chrono::{Datelike, Timelike};
 use input::{run_event_loop, InputMsg};
 use render::{
     flash_button_feedback, hit_test_edit, render_city_edit, render_clock_dashboard_with_work,
-    render_dashboard, write_framebuffer, write_framebuffer_rect, EditHit, EditState, Fonts,
-    FooterBtn, RefreshMode, DASH_FOOTER_MIN_Y, DASH_HEADER_MAX_X, DASH_HEADER_MAX_Y,
+    render_dashboard, write_framebuffer, write_framebuffer_rect_wave, EditHit, EditState, Fonts,
+    FooterBtn, PartialWave, RefreshMode, DASH_FOOTER_MIN_Y, DASH_HEADER_MAX_X, DASH_HEADER_MAX_Y,
     RECT_CLOCK_PET, RECT_CLOCK_REMINDER, RECT_CLOCK_TOAST, RECT_FS_TIMER, RECT_HERO_FULL,
     RECT_HERO_SALARY, RECT_IP_STATUS, RECT_MANUAL_HEADER_AND_BODY, RECT_MANUAL_MIDDLE,
     RECT_RESULTS_ONLY, RECT_SEARCH_BAR,
@@ -31,7 +32,7 @@ use std::time::{Duration, Instant};
 use weather::{
     build_agent, clear_loc_cache, fetch_ip_location, fetch_weather, load_cached_weather, now_cn,
     read_config, resolve_location, save_config, search_cities, write_loc_cache, LocMode,
-    PRESET_CITIES,
+    WeatherData, PRESET_CITIES,
 };
 
 struct SharedLocation {
@@ -48,8 +49,8 @@ fn mode_label(mode: LocMode) -> &'static str {
     }
 }
 
-fn write_fb_rect_tuple(pm: &tiny_skia::Pixmap, r: (u32, u32, u32, u32)) {
-    write_framebuffer_rect(pm, r.0, r.1, r.2, r.3);
+fn write_fb_rect_tuple_wave(pm: &tiny_skia::Pixmap, r: (u32, u32, u32, u32), wave: PartialWave) {
+    write_framebuffer_rect_wave(pm, r.0, r.1, r.2, r.3, wave);
 }
 
 fn render_once(
@@ -58,37 +59,13 @@ fn render_once(
     in_edit: &AtomicBool,
     in_clock: &AtomicBool,
     shared_loc: &Mutex<SharedLocation>,
+    cached_weather: &Mutex<Option<WeatherData>>,
     flash: bool,
     use_cache_first: bool,
 ) -> u64 {
     let cfg = read_config();
     let refresh_min = cfg.refresh_minutes;
     let eff_mode = cfg.effective_mode();
-
-    if use_cache_first {
-        if let Some(cached) = load_cached_weather() {
-            let (city, lat, lon) = resolve_location(agent, &cfg);
-            {
-                let mut sl = shared_loc.lock().unwrap();
-                sl.city = city.clone();
-                sl.lat = lat;
-                sl.lon = lon;
-                sl.mode = eff_mode;
-            }
-            if !in_edit.load(Ordering::Relaxed) && !in_clock.load(Ordering::Relaxed) {
-                let pm = render_dashboard(
-                    fonts,
-                    &city,
-                    Some(&cached),
-                    refresh_min,
-                    None,
-                    Some("更新中..."),
-                    mode_label(eff_mode),
-                );
-                write_framebuffer(&pm, if flash { RefreshMode::Flash } else { RefreshMode::Gc16 });
-            }
-        }
-    }
 
     let (city, lat, lon) = resolve_location(agent, &cfg);
     {
@@ -99,12 +76,33 @@ fn render_once(
         sl.mode = eff_mode;
     }
 
+    if use_cache_first {
+        let cached_opt = cached_weather.lock().unwrap().clone();
+        if let Some(ref cached) = cached_opt {
+            if !in_edit.load(Ordering::Relaxed) && !in_clock.load(Ordering::Relaxed) {
+                let pm = render_dashboard(
+                    fonts,
+                    &city,
+                    Some(cached),
+                    refresh_min,
+                    None,
+                    Some("更新中..."),
+                    mode_label(eff_mode),
+                );
+                write_framebuffer(&pm, if flash { RefreshMode::Flash } else { RefreshMode::Gc16 });
+            }
+        }
+    }
+
     let mut err: Option<String> = None;
     let data = match fetch_weather(agent, lat, lon) {
-        Ok(d) => Some(d),
+        Ok(d) => {
+            *cached_weather.lock().unwrap() = Some(d.clone());
+            Some(d)
+        }
         Err(e) => {
             err = Some(e);
-            load_cached_weather()
+            cached_weather.lock().unwrap().clone()
         }
     };
     if !in_edit.load(Ordering::Relaxed) && !in_clock.load(Ordering::Relaxed) {
@@ -265,11 +263,21 @@ fn main() {
         lon: 113.266,
         mode: LocMode::Auto,
     }));
+    let cached_weather = Arc::new(Mutex::new(load_cached_weather()));
     let in_edit = Arc::new(AtomicBool::new(false));
     let in_clock = Arc::new(AtomicBool::new(false));
 
     if args.iter().any(|a| a == "--once") {
-        render_once(&agent, &fonts, &in_edit, &in_clock, &shared_loc, true, false);
+        render_once(
+            &agent,
+            &fonts,
+            &in_edit,
+            &in_clock,
+            &shared_loc,
+            &cached_weather,
+            true,
+            false,
+        );
         return;
     }
 
@@ -287,10 +295,20 @@ fn main() {
     let in_edit_w = in_edit.clone();
     let in_clock_w = in_clock.clone();
     let loc_w = shared_loc.clone();
+    let cw_w = cached_weather.clone();
     let agent_w = agent.clone();
 
     std::thread::spawn(move || {
-        let mut interval_min = render_once(&agent_w, &fonts_w, &in_edit_w, &in_clock_w, &loc_w, true, true);
+        let mut interval_min = render_once(
+            &agent_w,
+            &fonts_w,
+            &in_edit_w,
+            &in_clock_w,
+            &loc_w,
+            &cw_w,
+            true,
+            true,
+        );
         while !stop_w.load(Ordering::Relaxed) {
             let (lock, cv) = &*signal_w;
             let mut guard = lock.lock().unwrap();
@@ -308,7 +326,16 @@ fn main() {
                 break;
             }
             if !in_edit_w.load(Ordering::Relaxed) && !in_clock_w.load(Ordering::Relaxed) {
-                interval_min = render_once(&agent_w, &fonts_w, &in_edit_w, &in_clock_w, &loc_w, do_flash, false);
+                interval_min = render_once(
+                    &agent_w,
+                    &fonts_w,
+                    &in_edit_w,
+                    &in_clock_w,
+                    &loc_w,
+                    &cw_w,
+                    do_flash,
+                    false,
+                );
             }
         }
     });
@@ -320,11 +347,13 @@ fn main() {
             last_minute: u32,
             work_cfg: work_mode::WorkModeConfig,
             runtime: WorkRuntime,
+            canvas: tiny_skia::Pixmap,
         },
         FullscreenReminder {
             last_minute: u32,
             work_cfg: work_mode::WorkModeConfig,
             runtime: WorkRuntime,
+            canvas: tiny_skia::Pixmap,
         },
         WorkSettings {
             state: WorkSettingsState,
@@ -333,7 +362,57 @@ fn main() {
         CityEdit(EditState),
     }
 
-    let mut screen = ScreenState::Dashboard;
+    fn ms_until_next_minute() -> i32 {
+        let now = now_cn();
+        let rem_secs = (60u32).saturating_sub(now.second()).max(1);
+        let ms = rem_secs as i32 * 1000 - (now.timestamp_subsec_millis() as i32).min(950);
+        ms.clamp(50, 60_500)
+    }
+
+    fn next_poll_timeout_ms(screen: &ScreenState) -> i32 {
+        let now = Instant::now();
+        let min_deadline = |acc: i32, target: Instant| -> i32 {
+            let d = target.saturating_duration_since(now).as_millis().min(i32::MAX as u128) as i32;
+            acc.min(d.max(20))
+        };
+
+        match screen {
+            ScreenState::Dashboard | ScreenState::CityEdit(_) | ScreenState::WorkSettings { .. } => -1,
+            ScreenState::Clock {
+                toast_deadline,
+                work_cfg,
+                runtime,
+                ..
+            } => {
+                let mut ms = ms_until_next_minute();
+                if let Some(td) = toast_deadline {
+                    ms = min_deadline(ms, *td);
+                }
+                if work_cfg.enabled {
+                    if let Some(ae) = runtime.knock_anim_until {
+                        ms = min_deadline(ms, ae);
+                    }
+                    ms = min_deadline(ms, runtime.next_knock_at);
+                    if let Some(bu) = runtime.banner_until {
+                        ms = min_deadline(ms, bu);
+                    }
+                    ms = min_deadline(ms, runtime.next_reminder_at);
+                }
+                ms
+            }
+            ScreenState::FullscreenReminder {
+                work_cfg, runtime, ..
+            } => {
+                let mut ms = ms_until_next_minute();
+                if runtime.fullscreen_mode == FullscreenMode::Reminder && !work_cfg.must_confirm_reminder {
+                    ms = ms.min(1000);
+                }
+                ms
+            }
+        }
+    }
+
+    let mut screen = Some(ScreenState::Dashboard);
 
     let trigger_dash_refresh = |signal: &Arc<(Mutex<DashSignal>, Condvar)>, flash: bool| {
         let (lock, cv) = &**signal;
@@ -347,24 +426,25 @@ fn main() {
         InputMsg::PowerKey => {
             stop.store(true, Ordering::Relaxed);
             trigger_dash_refresh(&signal, false);
-            match screen {
+            match screen.as_mut().unwrap() {
                 ScreenState::Dashboard => {
                     flash_button_feedback(&fonts, "退出中...", FooterBtn::Exit);
                 }
-                ScreenState::Clock { ref runtime, .. }
-                | ScreenState::FullscreenReminder { ref runtime, .. }
-                | ScreenState::WorkSettings { ref runtime, .. } => {
-                    runtime.stats.save();
+                ScreenState::Clock { runtime, .. }
+                | ScreenState::FullscreenReminder { runtime, .. }
+                | ScreenState::WorkSettings { runtime, .. } => {
+                    runtime.flush_stats();
                 }
                 _ => {}
             }
-            false
+            None
         }
         InputMsg::Tap(sx, sy) => {
-            match screen {
+            let cur = screen.take().unwrap();
+            let mut keep_running = true;
+            let next_screen = match cur {
                 ScreenState::Dashboard => {
                     if sy <= DASH_HEADER_MAX_Y && sx <= DASH_HEADER_MAX_X {
-                        // Enter CityEdit screen
                         let cfg = read_config();
                         let sl = shared_loc.lock().unwrap();
                         let st = EditState {
@@ -383,20 +463,18 @@ fn main() {
                         in_edit.store(true, Ordering::Relaxed);
                         let pm = render_city_edit(&fonts, &st);
                         write_framebuffer(&pm, RefreshMode::Flash);
-                        screen = ScreenState::CityEdit(st);
-                        return true;
+                        ScreenState::CityEdit(st)
                     } else if sy >= DASH_FOOTER_MIN_Y {
                         if sx < 265 {
-                            // 刷新天气
                             flash_button_feedback(&fonts, "刷新中...", FooterBtn::Refresh);
                             trigger_dash_refresh(&signal, true);
+                            ScreenState::Dashboard
                         } else if sx < 495 {
-                            // 进入全屏时钟
                             in_clock.store(true, Ordering::Relaxed);
                             let sl = shared_loc.lock().unwrap();
                             let city = sl.city.clone();
                             drop(sl);
-                            let cached = load_cached_weather();
+                            let cached = cached_weather.lock().unwrap().clone();
                             let cfg = read_config();
                             let now = now_cn();
                             let today = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
@@ -407,7 +485,7 @@ fn main() {
                                 runtime.stats.extra_salary_earned,
                             );
                             runtime.last_phase = Some(init_prog.phase);
-                            let pm = render_clock_dashboard_with_work(
+                            let canvas = render_clock_dashboard_with_work(
                                 &fonts,
                                 &city,
                                 cached.as_ref(),
@@ -418,41 +496,44 @@ fn main() {
                                     now,
                                 }),
                             );
-                            write_framebuffer(&pm, RefreshMode::Flash);
-                            screen = ScreenState::Clock {
+                            write_framebuffer(&canvas, RefreshMode::Flash);
+                            ScreenState::Clock {
                                 toast_deadline: Some(Instant::now() + Duration::from_secs(3)),
                                 last_minute: now.minute(),
                                 work_cfg: cfg.work_mode,
                                 runtime,
-                            };
+                                canvas,
+                            }
                         } else {
-                            // 返回阅读
                             stop.store(true, Ordering::Relaxed);
                             trigger_dash_refresh(&signal, false);
                             flash_button_feedback(&fonts, "退出中...", FooterBtn::Exit);
-                            return false;
+                            keep_running = false;
+                            ScreenState::Dashboard
                         }
+                    } else {
+                        ScreenState::Dashboard
                     }
-                    true
                 }
                 ScreenState::Clock {
-                    ref mut toast_deadline,
-                    ref mut last_minute,
-                    ref mut work_cfg,
-                    ref mut runtime,
+                    mut toast_deadline,
+                    mut last_minute,
+                    mut work_cfg,
+                    mut runtime,
+                    mut canvas,
                 } => {
                     let hit = hit_test_clock(sx, sy, work_cfg.enabled);
-                    let sl = shared_loc.lock().unwrap();
-                    let city = sl.city.clone();
-                    let mode = sl.mode;
-                    drop(sl);
-                    let cached = load_cached_weather();
                     let now = now_cn();
 
                     match hit {
                         ClockHit::BackWeather => {
-                            runtime.stats.save();
+                            runtime.flush_stats();
                             in_clock.store(false, Ordering::Relaxed);
+                            let sl = shared_loc.lock().unwrap();
+                            let city = sl.city.clone();
+                            let mode = sl.mode;
+                            drop(sl);
+                            let cached = cached_weather.lock().unwrap().clone();
                             let cfg = read_config();
                             let pm = render_dashboard(
                                 &fonts,
@@ -464,7 +545,7 @@ fn main() {
                                 mode_label(mode),
                             );
                             write_framebuffer(&pm, RefreshMode::Flash);
-                            screen = ScreenState::Dashboard;
+                            ScreenState::Dashboard
                         }
                         ClockHit::ToggleHeroMode => {
                             work_cfg.hero_mode = if work_cfg.hero_mode == HeroMode::Countdown {
@@ -475,14 +556,15 @@ fn main() {
                             let mut cfg = read_config();
                             cfg.work_mode.hero_mode = work_cfg.hero_mode;
                             save_config(&cfg);
-                            let pm = render_clock_dashboard_with_work(
-                                &fonts,
-                                &city,
-                                cached.as_ref(),
-                                toast_deadline.is_some(),
-                                Some(&ClockWorkView { cfg: work_cfg, runtime, now }),
-                            );
-                            write_framebuffer(&pm, RefreshMode::Flash);
+                            work_ui::redraw_hero_inplace(&mut canvas, &fonts, &work_cfg, &runtime, now);
+                            write_fb_rect_tuple_wave(&canvas, RECT_HERO_FULL, PartialWave::Gl16);
+                            ScreenState::Clock {
+                                toast_deadline,
+                                last_minute,
+                                work_cfg,
+                                runtime,
+                                canvas,
+                            }
                         }
                         ClockHit::ToggleWorkMode => {
                             work_cfg.enabled = !work_cfg.enabled;
@@ -490,87 +572,101 @@ fn main() {
                             cfg.work_mode.enabled = work_cfg.enabled;
                             save_config(&cfg);
                             if work_cfg.enabled {
-                                runtime.reset_schedules(work_cfg);
+                                runtime.reset_schedules(&work_cfg);
                             }
-                            *last_minute = now.minute();
-                            let pm = render_clock_dashboard_with_work(
+                            last_minute = now.minute();
+                            let sl = shared_loc.lock().unwrap();
+                            let city = sl.city.clone();
+                            drop(sl);
+                            let cached = cached_weather.lock().unwrap().clone();
+                            canvas = render_clock_dashboard_with_work(
                                 &fonts,
                                 &city,
                                 cached.as_ref(),
                                 toast_deadline.is_some(),
-                                Some(&ClockWorkView { cfg: work_cfg, runtime, now }),
+                                Some(&ClockWorkView {
+                                    cfg: &work_cfg,
+                                    runtime: &runtime,
+                                    now,
+                                }),
                             );
-                            write_framebuffer(&pm, RefreshMode::Flash);
+                            write_framebuffer(&canvas, RefreshMode::Flash);
+                            ScreenState::Clock {
+                                toast_deadline,
+                                last_minute,
+                                work_cfg,
+                                runtime,
+                                canvas,
+                            }
                         }
                         ClockHit::OpenSettings => {
-                            let st = WorkSettingsState::from_config(work_cfg);
+                            let st = WorkSettingsState::from_config(&work_cfg);
                             let pm = render_work_settings(&fonts, &st);
                             write_framebuffer(&pm, RefreshMode::Flash);
-                            let rt_moved = std::mem::replace(
-                                runtime,
-                                WorkRuntime::new(work_cfg, "1970-01-01"),
-                            );
-                            screen = ScreenState::WorkSettings {
-                                state: st,
-                                runtime: rt_moved,
-                            };
+                            ScreenState::WorkSettings { state: st, runtime }
                         }
                         ClockHit::CycleReminder => {
-                            runtime.trigger_next_reminder(work_cfg);
+                            runtime.trigger_next_reminder(&work_cfg);
                             if work_cfg.reminder_style == ReminderStyle::Fullscreen {
-                                let pm = render_fullscreen_reminder(&fonts, work_cfg, runtime, now);
-                                write_framebuffer(&pm, RefreshMode::Flash);
-                                let cfg_moved = work_cfg.clone();
-                                let rt_moved = std::mem::replace(
-                                    runtime,
-                                    WorkRuntime::new(&cfg_moved, "1970-01-01"),
-                                );
-                                screen = ScreenState::FullscreenReminder {
+                                let fs_canvas = render_fullscreen_reminder(&fonts, &work_cfg, &runtime, now);
+                                write_framebuffer(&fs_canvas, RefreshMode::Flash);
+                                ScreenState::FullscreenReminder {
                                     last_minute: now.minute(),
-                                    work_cfg: cfg_moved,
-                                    runtime: rt_moved,
-                                };
+                                    work_cfg,
+                                    runtime,
+                                    canvas: fs_canvas,
+                                }
                             } else {
-                                let pm = render_clock_dashboard_with_work(
+                                work_ui::redraw_reminder_strip_inplace(
+                                    &mut canvas,
                                     &fonts,
-                                    &city,
-                                    cached.as_ref(),
-                                    toast_deadline.is_some(),
-                                    Some(&ClockWorkView { cfg: work_cfg, runtime, now }),
+                                    &work_cfg,
+                                    &runtime,
+                                    now,
                                 );
-                                write_fb_rect_tuple(&pm, RECT_CLOCK_REMINDER);
+                                write_fb_rect_tuple_wave(&canvas, RECT_CLOCK_REMINDER, PartialWave::Gl16);
+                                ScreenState::Clock {
+                                    toast_deadline,
+                                    last_minute,
+                                    work_cfg,
+                                    runtime,
+                                    canvas,
+                                }
                             }
                         }
                         ClockHit::ManualKnock => {
-                            let salary_hit = runtime.trigger_knock(work_cfg, now, true);
-                            let pm = render_clock_dashboard_with_work(
-                                &fonts,
-                                &city,
-                                cached.as_ref(),
-                                toast_deadline.is_some(),
-                                Some(&ClockWorkView { cfg: work_cfg, runtime, now }),
-                            );
-                            write_fb_rect_tuple(&pm, RECT_CLOCK_PET);
+                            let salary_hit = runtime.trigger_knock(&work_cfg, now, true);
+                            toast_deadline = None;
+                            work_ui::redraw_pet_stage_inplace(&mut canvas, &fonts, &work_cfg, &runtime);
+                            write_fb_rect_tuple_wave(&canvas, RECT_CLOCK_PET, PartialWave::Gl16);
                             if salary_hit && work_cfg.monthly_salary > 0.0 {
+                                work_ui::redraw_hero_inplace(&mut canvas, &fonts, &work_cfg, &runtime, now);
                                 let rect = if work_cfg.hero_mode == HeroMode::Countdown {
                                     RECT_HERO_SALARY
                                 } else {
                                     RECT_HERO_FULL
                                 };
-                                write_fb_rect_tuple(&pm, rect);
+                                write_fb_rect_tuple_wave(&canvas, rect, PartialWave::Gl16);
+                            }
+                            ScreenState::Clock {
+                                toast_deadline,
+                                last_minute,
+                                work_cfg,
+                                runtime,
+                                canvas,
                             }
                         }
                     }
-                    true
                 }
                 ScreenState::FullscreenReminder {
-                    ref mut last_minute,
-                    ref mut work_cfg,
-                    ref mut runtime,
+                    mut last_minute,
+                    mut work_cfg,
+                    mut runtime,
+                    mut canvas,
                 } => {
                     let now = now_cn();
                     let prog = compute_work_progress(
-                        work_cfg,
+                        &work_cfg,
                         now,
                         runtime.stats.extra_salary_earned,
                     );
@@ -587,160 +683,187 @@ fn main() {
                         .unwrap_or(&fallback);
                     let has_dots = get_reminder_display_copy(item, &prog, work_cfg.stealth_mode).has_dots;
 
-                    let Some(hit) = hit_test_fullscreen_reminder(sx, sy, runtime.fullscreen_mode, has_dots) else {
-                        return true;
-                    };
-                    match hit {
-                        FullscreenHit::DoneOrBack => {
+                    match hit_test_fullscreen_reminder(sx, sy, runtime.fullscreen_mode, has_dots) {
+                        None => ScreenState::FullscreenReminder {
+                            last_minute,
+                            work_cfg,
+                            runtime,
+                            canvas,
+                        },
+                        Some(FullscreenHit::DoneOrBack) => {
                             if runtime.fullscreen_mode == FullscreenMode::Reminder {
                                 runtime.complete_health_checkin();
                             } else {
-                                runtime.stats.save();
+                                runtime.flush_stats();
                             }
                             let sl = shared_loc.lock().unwrap();
                             let city = sl.city.clone();
                             drop(sl);
-                            let cached = load_cached_weather();
-                            let pm = render_clock_dashboard_with_work(
-                                &fonts,
-                                &city,
-                                cached.as_ref(),
-                                false,
-                                Some(&ClockWorkView { cfg: work_cfg, runtime, now }),
-                            );
-                            write_framebuffer(&pm, RefreshMode::Flash);
-                            let cfg_moved = work_cfg.clone();
-                            let rt_moved = std::mem::replace(
-                                runtime,
-                                WorkRuntime::new(&cfg_moved, "1970-01-01"),
-                            );
-                            screen = ScreenState::Clock {
-                                toast_deadline: None,
-                                last_minute: now.minute(),
-                                work_cfg: cfg_moved,
-                                runtime: rt_moved,
-                            };
-                        }
-                        FullscreenHit::NextReminder => {
-                            runtime.advance_reminder_item(work_cfg);
-                            runtime.kegel_reps = 0;
-                            runtime.rem_countdown_sec = 45;
-                            runtime.last_sec_tick = Instant::now();
-                            *last_minute = now.minute();
-                            let pm = render_fullscreen_reminder(&fonts, work_cfg, runtime, now);
-                            write_framebuffer(&pm, RefreshMode::Flash);
-                        }
-                        FullscreenHit::ToggleStealth => {
-                            work_cfg.stealth_mode = !work_cfg.stealth_mode;
-                            let mut cfg = read_config();
-                            cfg.work_mode.stealth_mode = work_cfg.stealth_mode;
-                            save_config(&cfg);
-                            let pm = render_fullscreen_reminder(&fonts, work_cfg, runtime, now);
-                            write_framebuffer(&pm, RefreshMode::Flash);
-                        }
-                        FullscreenHit::TapKegelDots => {
-                            runtime.kegel_reps = if runtime.kegel_reps >= 10 {
-                                1
-                            } else {
-                                runtime.kegel_reps + 1
-                            };
-                            let pm = render_fullscreen_reminder(&fonts, work_cfg, runtime, now);
-                            write_framebuffer(&pm, RefreshMode::Gc16);
-                        }
-                    }
-                    true
-                }
-                ScreenState::WorkSettings {
-                    ref mut state,
-                    ref mut runtime,
-                } => {
-                    let Some(hit) = hit_test_work_settings(sx, sy, state) else {
-                        return true;
-                    };
-                    let is_tab_switch = matches!(hit, WorkSettingsHit::SwitchTab(_));
-                    match apply_work_settings_hit(state, hit) {
-                        SettingsAction::Stay => {
-                            let pm = render_work_settings(&fonts, state);
-                            write_framebuffer(
-                                &pm,
-                                if is_tab_switch {
-                                    RefreshMode::Flash
-                                } else {
-                                    RefreshMode::Gc16
-                                },
-                            );
-                        }
-                        SettingsAction::SaveAndReturnToClock { preview_reminder } => {
-                            let mut cfg = read_config();
-                            if preview_reminder {
-                                state.cfg.enabled = true;
-                            }
-                            cfg.work_mode = state.cfg.clone();
-                            save_config(&cfg);
-
-                            let now = now_cn();
-                            let today = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
-                            runtime.stats.ensure_date(&today);
-                            runtime.reset_schedules(&cfg.work_mode);
-
-                            if preview_reminder {
-                                runtime.trigger_next_reminder(&cfg.work_mode);
-                                if cfg.work_mode.reminder_style == ReminderStyle::Fullscreen {
-                                    let pm = render_fullscreen_reminder(&fonts, &cfg.work_mode, runtime, now);
-                                    write_framebuffer(&pm, RefreshMode::Flash);
-                                    let rt_moved = std::mem::replace(
-                                        runtime,
-                                        WorkRuntime::new(&cfg.work_mode, &today),
-                                    );
-                                    screen = ScreenState::FullscreenReminder {
-                                        last_minute: now.minute(),
-                                        work_cfg: cfg.work_mode,
-                                        runtime: rt_moved,
-                                    };
-                                    return true;
-                                }
-                            }
-
-                            let sl = shared_loc.lock().unwrap();
-                            let city = sl.city.clone();
-                            drop(sl);
-                            let cached = load_cached_weather();
-                            let pm = render_clock_dashboard_with_work(
+                            let cached = cached_weather.lock().unwrap().clone();
+                            let clk_canvas = render_clock_dashboard_with_work(
                                 &fonts,
                                 &city,
                                 cached.as_ref(),
                                 false,
                                 Some(&ClockWorkView {
-                                    cfg: &cfg.work_mode,
-                                    runtime,
+                                    cfg: &work_cfg,
+                                    runtime: &runtime,
                                     now,
                                 }),
                             );
-                            write_framebuffer(&pm, RefreshMode::Flash);
-                            let rt_moved = std::mem::replace(
-                                runtime,
-                                WorkRuntime::new(&cfg.work_mode, &today),
-                            );
-                            screen = ScreenState::Clock {
+                            write_framebuffer(&clk_canvas, RefreshMode::Flash);
+                            ScreenState::Clock {
                                 toast_deadline: None,
                                 last_minute: now.minute(),
-                                work_cfg: cfg.work_mode,
-                                runtime: rt_moved,
+                                work_cfg,
+                                runtime,
+                                canvas: clk_canvas,
+                            }
+                        }
+                        Some(FullscreenHit::NextReminder) => {
+                            runtime.advance_reminder_item(&work_cfg);
+                            runtime.kegel_reps = 0;
+                            runtime.rem_countdown_sec = 45;
+                            runtime.last_sec_tick = Instant::now();
+                            last_minute = now.minute();
+                            canvas = render_fullscreen_reminder(&fonts, &work_cfg, &runtime, now);
+                            write_framebuffer(&canvas, RefreshMode::Flash);
+                            ScreenState::FullscreenReminder {
+                                last_minute,
+                                work_cfg,
+                                runtime,
+                                canvas,
+                            }
+                        }
+                        Some(FullscreenHit::ToggleStealth) => {
+                            work_cfg.stealth_mode = !work_cfg.stealth_mode;
+                            let mut cfg = read_config();
+                            cfg.work_mode.stealth_mode = work_cfg.stealth_mode;
+                            save_config(&cfg);
+                            canvas = render_fullscreen_reminder(&fonts, &work_cfg, &runtime, now);
+                            write_framebuffer(&canvas, RefreshMode::Flash);
+                            ScreenState::FullscreenReminder {
+                                last_minute,
+                                work_cfg,
+                                runtime,
+                                canvas,
+                            }
+                        }
+                        Some(FullscreenHit::TapKegelDots) => {
+                            runtime.kegel_reps = if runtime.kegel_reps >= 10 {
+                                1
+                            } else {
+                                runtime.kegel_reps + 1
                             };
+                            work_ui::redraw_kegel_dots_inplace(&mut canvas, &fonts, &runtime);
+                            write_fb_rect_tuple_wave(
+                                &canvas,
+                                work_ui::RECT_FS_KEGEL_DOTS,
+                                PartialWave::Du,
+                            );
+                            ScreenState::FullscreenReminder {
+                                last_minute,
+                                work_cfg,
+                                runtime,
+                                canvas,
+                            }
                         }
                     }
-                    true
                 }
-                ScreenState::CityEdit(ref mut st) => {
-                    let Some(hit) = hit_test_edit(sx, sy, st) else {
-                        return true;
+                ScreenState::WorkSettings {
+                    mut state,
+                    mut runtime,
+                } => {
+                    if let Some(hit) = hit_test_work_settings(sx, sy, &state) {
+                        let is_tab_switch = matches!(hit, WorkSettingsHit::SwitchTab(_));
+                        match apply_work_settings_hit(&mut state, hit) {
+                            SettingsAction::Stay => {
+                                let pm = render_work_settings(&fonts, &state);
+                                write_framebuffer(
+                                    &pm,
+                                    if is_tab_switch {
+                                        RefreshMode::Flash
+                                    } else {
+                                        RefreshMode::Gc16
+                                    },
+                                );
+                                ScreenState::WorkSettings { state, runtime }
+                            }
+                            SettingsAction::SaveAndReturnToClock { preview_reminder } => {
+                                let mut cfg = read_config();
+                                if preview_reminder {
+                                    state.cfg.enabled = true;
+                                }
+                                cfg.work_mode = state.cfg.clone();
+                                save_config(&cfg);
+
+                                let now = now_cn();
+                                let today = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
+                                runtime.stats.ensure_date(&today);
+                                runtime.reset_schedules(&cfg.work_mode);
+
+                                if preview_reminder {
+                                    runtime.trigger_next_reminder(&cfg.work_mode);
+                                    if cfg.work_mode.reminder_style == ReminderStyle::Fullscreen {
+                                        let fs_canvas = render_fullscreen_reminder(
+                                            &fonts,
+                                            &cfg.work_mode,
+                                            &runtime,
+                                            now,
+                                        );
+                                        write_framebuffer(&fs_canvas, RefreshMode::Flash);
+                                        let next = ScreenState::FullscreenReminder {
+                                            last_minute: now.minute(),
+                                            work_cfg: cfg.work_mode,
+                                            runtime,
+                                            canvas: fs_canvas,
+                                        };
+                                        let ms = next_poll_timeout_ms(&next);
+                                        screen = Some(next);
+                                        return Some(ms);
+                                    }
+                                }
+
+                                let sl = shared_loc.lock().unwrap();
+                                let city = sl.city.clone();
+                                drop(sl);
+                                let cached = cached_weather.lock().unwrap().clone();
+                                let clk_canvas = render_clock_dashboard_with_work(
+                                    &fonts,
+                                    &city,
+                                    cached.as_ref(),
+                                    false,
+                                    Some(&ClockWorkView {
+                                        cfg: &cfg.work_mode,
+                                        runtime: &runtime,
+                                        now,
+                                    }),
+                                );
+                                write_framebuffer(&clk_canvas, RefreshMode::Flash);
+                                ScreenState::Clock {
+                                    toast_deadline: None,
+                                    last_minute: now.minute(),
+                                    work_cfg: cfg.work_mode,
+                                    runtime,
+                                    canvas: clk_canvas,
+                                }
+                            }
+                        }
+                    } else {
+                        ScreenState::WorkSettings { state, runtime }
+                    }
+                }
+                ScreenState::CityEdit(mut st) => {
+                    let Some(hit) = hit_test_edit(sx, sy, &st) else {
+                        screen = Some(ScreenState::CityEdit(st));
+                        return Some(-1);
                     };
 
                     match hit {
                         EditHit::Cancel => {
                             in_edit.store(false, Ordering::Relaxed);
                             let sl = shared_loc.lock().unwrap();
-                            let cached = load_cached_weather();
+                            let cached = cached_weather.lock().unwrap().clone();
                             let cfg = read_config();
                             let pm = render_dashboard(
                                 &fonts,
@@ -753,20 +876,21 @@ fn main() {
                             );
                             drop(sl);
                             write_framebuffer(&pm, RefreshMode::Flash);
-                            screen = ScreenState::Dashboard;
+                            ScreenState::Dashboard
                         }
                         EditHit::SwitchTab(mode) => {
                             if st.tab != mode {
                                 st.tab = mode;
                                 st.status_msg.clear();
-                                let pm = render_city_edit(&fonts, st);
+                                let pm = render_city_edit(&fonts, &st);
                                 write_framebuffer(&pm, RefreshMode::Flash);
                             }
+                            ScreenState::CityEdit(st)
                         }
                         EditHit::ApplyAutoIp => {
                             st.status_msg = "正在通过 Wi-Fi IP 定位...".to_string();
-                            let pm = render_city_edit(&fonts, st);
-                            write_fb_rect_tuple(&pm, RECT_IP_STATUS);
+                            let pm = render_city_edit(&fonts, &st);
+                            write_fb_rect_tuple_wave(&pm, RECT_IP_STATUS, PartialWave::Gl16);
 
                             clear_loc_cache();
                             let mut cfg = read_config();
@@ -787,8 +911,7 @@ fn main() {
                                         sl.mode = LocMode::Auto;
                                     }
                                     in_edit.store(false, Ordering::Relaxed);
-                                    screen = ScreenState::Dashboard;
-                                    let cached = load_cached_weather();
+                                    let cached = cached_weather.lock().unwrap().clone();
                                     let pm2 = render_dashboard(
                                         &fonts,
                                         &city,
@@ -800,11 +923,13 @@ fn main() {
                                     );
                                     write_framebuffer(&pm2, RefreshMode::Flash);
                                     trigger_dash_refresh(&signal, false);
+                                    ScreenState::Dashboard
                                 }
                                 Err(e) => {
                                     st.status_msg = e;
-                                    let pm2 = render_city_edit(&fonts, st);
-                                    write_fb_rect_tuple(&pm2, RECT_IP_STATUS);
+                                    let pm2 = render_city_edit(&fonts, &st);
+                                    write_fb_rect_tuple_wave(&pm2, RECT_IP_STATUS, PartialWave::Gl16);
+                                    ScreenState::CityEdit(st)
                                 }
                             }
                         }
@@ -826,8 +951,7 @@ fn main() {
                                 }
 
                                 in_edit.store(false, Ordering::Relaxed);
-                                screen = ScreenState::Dashboard;
-                                let cached = load_cached_weather();
+                                let cached = cached_weather.lock().unwrap().clone();
                                 let pm2 = render_dashboard(
                                     &fonts,
                                     cname,
@@ -839,19 +963,23 @@ fn main() {
                                 );
                                 write_framebuffer(&pm2, RefreshMode::Flash);
                                 trigger_dash_refresh(&signal, false);
+                                ScreenState::Dashboard
+                            } else {
+                                ScreenState::CityEdit(st)
                             }
                         }
                         EditHit::SearchCity => {
                             if st.city_input.trim().is_empty() {
                                 st.searched = false;
                                 st.status_msg = "请先输入城市拼音或英文".to_string();
-                                let pm = render_city_edit(&fonts, st);
-                                write_fb_rect_tuple(&pm, RECT_MANUAL_MIDDLE);
-                                return true;
+                                let pm = render_city_edit(&fonts, &st);
+                                write_fb_rect_tuple_wave(&pm, RECT_MANUAL_MIDDLE, PartialWave::Gl16);
+                                screen = Some(ScreenState::CityEdit(st));
+                                return Some(-1);
                             }
                             st.status_msg = "正在搜索城市...".to_string();
-                            let pm = render_city_edit(&fonts, st);
-                            write_fb_rect_tuple(&pm, RECT_MANUAL_MIDDLE);
+                            let pm = render_city_edit(&fonts, &st);
+                            write_fb_rect_tuple_wave(&pm, RECT_MANUAL_MIDDLE, PartialWave::Gl16);
 
                             match search_cities(&agent, &st.city_input) {
                                 Ok(list) => {
@@ -859,33 +987,36 @@ fn main() {
                                     st.candidates = list;
                                     st.cand_page = 0;
                                     st.status_msg.clear();
-                                    let pm2 = render_city_edit(&fonts, st);
-                                    write_fb_rect_tuple(&pm2, RECT_MANUAL_MIDDLE);
+                                    let pm2 = render_city_edit(&fonts, &st);
+                                    write_fb_rect_tuple_wave(&pm2, RECT_MANUAL_MIDDLE, PartialWave::Gl16);
                                 }
                                 Err(e) => {
                                     st.searched = true;
                                     st.candidates.clear();
                                     st.cand_page = 0;
                                     st.status_msg = e;
-                                    let pm2 = render_city_edit(&fonts, st);
-                                    write_fb_rect_tuple(&pm2, RECT_MANUAL_MIDDLE);
+                                    let pm2 = render_city_edit(&fonts, &st);
+                                    write_fb_rect_tuple_wave(&pm2, RECT_MANUAL_MIDDLE, PartialWave::Gl16);
                                 }
                             }
+                            ScreenState::CityEdit(st)
                         }
                         EditHit::PrevPage => {
                             if st.cand_page > 0 {
                                 st.cand_page -= 1;
-                                let pm = render_city_edit(&fonts, st);
-                                write_fb_rect_tuple(&pm, RECT_RESULTS_ONLY);
+                                let pm = render_city_edit(&fonts, &st);
+                                write_fb_rect_tuple_wave(&pm, RECT_RESULTS_ONLY, PartialWave::Gl16);
                             }
+                            ScreenState::CityEdit(st)
                         }
                         EditHit::NextPage => {
                             let total_pages = (st.candidates.len() + 4) / 5;
                             if st.cand_page + 1 < total_pages {
                                 st.cand_page += 1;
-                                let pm = render_city_edit(&fonts, st);
-                                write_fb_rect_tuple(&pm, RECT_RESULTS_ONLY);
+                                let pm = render_city_edit(&fonts, &st);
+                                write_fb_rect_tuple_wave(&pm, RECT_RESULTS_ONLY, PartialWave::Gl16);
                             }
+                            ScreenState::CityEdit(st)
                         }
                         EditHit::SelectCandidate(idx) => {
                             if let Some(cand) = st.candidates.get(idx).cloned() {
@@ -905,8 +1036,7 @@ fn main() {
                                 }
 
                                 in_edit.store(false, Ordering::Relaxed);
-                                screen = ScreenState::Dashboard;
-                                let cached = load_cached_weather();
+                                let cached = cached_weather.lock().unwrap().clone();
                                 let pm2 = render_dashboard(
                                     &fonts,
                                     &cand.name,
@@ -918,6 +1048,9 @@ fn main() {
                                 );
                                 write_framebuffer(&pm2, RefreshMode::Flash);
                                 trigger_dash_refresh(&signal, false);
+                                ScreenState::Dashboard
+                            } else {
+                                ScreenState::CityEdit(st)
                             }
                         }
                         EditHit::KeyChar(ch) => {
@@ -934,12 +1067,13 @@ fn main() {
                                 st.candidates.clear();
                                 st.cand_page = 0;
                                 st.status_msg.clear();
-                                let pm = render_city_edit(&fonts, st);
-                                write_fb_rect_tuple(&pm, RECT_MANUAL_HEADER_AND_BODY);
+                                let pm = render_city_edit(&fonts, &st);
+                                write_fb_rect_tuple_wave(&pm, RECT_MANUAL_HEADER_AND_BODY, PartialWave::Gl16);
                             } else {
-                                let pm = render_city_edit(&fonts, st);
-                                write_fb_rect_tuple(&pm, RECT_SEARCH_BAR);
+                                let pm = render_city_edit(&fonts, &st);
+                                write_fb_rect_tuple_wave(&pm, RECT_SEARCH_BAR, PartialWave::Du);
                             }
+                            ScreenState::CityEdit(st)
                         }
                         EditHit::KeyBackspace => {
                             st.city_input.pop();
@@ -948,43 +1082,40 @@ fn main() {
                                 st.candidates.clear();
                                 st.cand_page = 0;
                                 st.status_msg.clear();
-                                let pm = render_city_edit(&fonts, st);
-                                write_fb_rect_tuple(&pm, RECT_MANUAL_HEADER_AND_BODY);
+                                let pm = render_city_edit(&fonts, &st);
+                                write_fb_rect_tuple_wave(&pm, RECT_MANUAL_HEADER_AND_BODY, PartialWave::Gl16);
                             } else {
-                                let pm = render_city_edit(&fonts, st);
-                                write_fb_rect_tuple(&pm, RECT_SEARCH_BAR);
+                                let pm = render_city_edit(&fonts, &st);
+                                write_fb_rect_tuple_wave(&pm, RECT_SEARCH_BAR, PartialWave::Du);
                             }
+                            ScreenState::CityEdit(st)
                         }
-                        EditHit::KeyClear | EditHit::InlineClear => {
+                        EditHit::KeyClear | EditHit::InlineClear | EditHit::BackToHot => {
                             st.city_input.clear();
                             st.searched = false;
                             st.candidates.clear();
                             st.cand_page = 0;
                             st.status_msg.clear();
-                            let pm = render_city_edit(&fonts, st);
-                            write_fb_rect_tuple(&pm, RECT_MANUAL_HEADER_AND_BODY);
-                        }
-                        EditHit::BackToHot => {
-                            st.city_input.clear();
-                            st.searched = false;
-                            st.candidates.clear();
-                            st.cand_page = 0;
-                            st.status_msg.clear();
-                            let pm = render_city_edit(&fonts, st);
-                            write_fb_rect_tuple(&pm, RECT_MANUAL_HEADER_AND_BODY);
+                            let pm = render_city_edit(&fonts, &st);
+                            write_fb_rect_tuple_wave(&pm, RECT_MANUAL_HEADER_AND_BODY, PartialWave::Gl16);
+                            ScreenState::CityEdit(st)
                         }
                     }
-                    true
                 }
-            }
+            };
+            let ms = next_poll_timeout_ms(&next_screen);
+            screen = Some(next_screen);
+            if keep_running { Some(ms) } else { None }
         }
         InputMsg::Tick => {
-            match screen {
+            let cur = screen.take().unwrap();
+            let next_screen = match cur {
                 ScreenState::Clock {
-                    ref mut toast_deadline,
-                    ref mut last_minute,
-                    ref work_cfg,
-                    ref mut runtime,
+                    mut toast_deadline,
+                    mut last_minute,
+                    work_cfg,
+                    mut runtime,
+                    mut canvas,
                 } => {
                     let now_inst = Instant::now();
                     let now_dt = now_cn();
@@ -998,22 +1129,22 @@ fn main() {
                     let mut need_reminder_redraw = false;
                     let mut enter_fullscreen = false;
 
-                    if let Some(deadline) = *toast_deadline {
+                    if let Some(deadline) = toast_deadline {
                         if now_inst >= deadline {
-                            *toast_deadline = None;
+                            toast_deadline = None;
                             clear_toast_only = true;
                         }
                     }
 
                     let cur_min = now_dt.minute();
-                    if cur_min != *last_minute {
-                        *last_minute = cur_min;
+                    if cur_min != last_minute {
+                        last_minute = cur_min;
                         need_redraw_full = true;
                     }
 
                     if work_cfg.enabled {
                         let prog = compute_work_progress(
-                            work_cfg,
+                            &work_cfg,
                             now_dt,
                             runtime.stats.extra_salary_earned,
                         );
@@ -1037,7 +1168,7 @@ fn main() {
                                 }
                             }
                             if now_inst >= runtime.next_knock_at {
-                                let sal_hit = runtime.trigger_knock(work_cfg, now_dt, false);
+                                let sal_hit = runtime.trigger_knock(&work_cfg, now_dt, false);
                                 need_pet_redraw = true;
                                 if sal_hit && work_cfg.monthly_salary > 0.0 {
                                     need_salary_redraw = true;
@@ -1050,7 +1181,7 @@ fn main() {
                                 }
                             }
                             if now_inst >= runtime.next_reminder_at {
-                                runtime.trigger_next_reminder(work_cfg);
+                                runtime.trigger_next_reminder(&work_cfg);
                                 if work_cfg.reminder_style == ReminderStyle::Fullscreen {
                                     enter_fullscreen = true;
                                 } else {
@@ -1061,82 +1192,97 @@ fn main() {
                     }
 
                     if enter_fullscreen {
-                        let pm = render_fullscreen_reminder(&fonts, work_cfg, runtime, now_dt);
-                        write_framebuffer(&pm, RefreshMode::Flash);
-                        let cfg_moved = work_cfg.clone();
-                        let rt_moved = std::mem::replace(
-                            runtime,
-                            WorkRuntime::new(&cfg_moved, &today),
-                        );
-                        screen = ScreenState::FullscreenReminder {
+                        let fs_canvas = render_fullscreen_reminder(&fonts, &work_cfg, &runtime, now_dt);
+                        write_framebuffer(&fs_canvas, RefreshMode::Flash);
+                        ScreenState::FullscreenReminder {
                             last_minute: cur_min,
-                            work_cfg: cfg_moved,
-                            runtime: rt_moved,
-                        };
-                    } else if need_redraw_full
-                        || clear_toast_only
-                        || need_pet_redraw
-                        || need_salary_redraw
-                        || need_reminder_redraw
-                    {
-                        let sl = shared_loc.lock().unwrap();
-                        let city = sl.city.clone();
-                        drop(sl);
-                        let cached = load_cached_weather();
-                        let pm = render_clock_dashboard_with_work(
-                            &fonts,
-                            &city,
-                            cached.as_ref(),
-                            toast_deadline.is_some(),
-                            Some(&ClockWorkView {
-                                cfg: work_cfg,
-                                runtime,
-                                now: now_dt,
-                            }),
-                        );
-
+                            work_cfg,
+                            runtime,
+                            canvas: fs_canvas,
+                        }
+                    } else {
                         if need_redraw_full {
+                            let sl = shared_loc.lock().unwrap();
+                            let city = sl.city.clone();
+                            drop(sl);
+                            let cached = cached_weather.lock().unwrap().clone();
+                            canvas = render_clock_dashboard_with_work(
+                                &fonts,
+                                &city,
+                                cached.as_ref(),
+                                toast_deadline.is_some(),
+                                Some(&ClockWorkView {
+                                    cfg: &work_cfg,
+                                    runtime: &runtime,
+                                    now: now_dt,
+                                }),
+                            );
                             let mode = if cur_min == 0 {
                                 RefreshMode::Flash
                             } else {
                                 RefreshMode::Gc16
                             };
-                            write_framebuffer(&pm, mode);
+                            write_framebuffer(&canvas, mode);
                         } else {
-                            if clear_toast_only {
-                                write_fb_rect_tuple(&pm, RECT_CLOCK_TOAST);
+                            if need_pet_redraw {
+                                toast_deadline = None;
+                                work_ui::redraw_pet_stage_inplace(&mut canvas, &fonts, &work_cfg, &runtime);
+                                write_fb_rect_tuple_wave(&canvas, RECT_CLOCK_PET, PartialWave::Gl16);
+                            } else if clear_toast_only {
+                                work_ui::redraw_pet_stage_inplace(&mut canvas, &fonts, &work_cfg, &runtime);
+                                write_fb_rect_tuple_wave(&canvas, RECT_CLOCK_TOAST, PartialWave::Gl16);
                             }
                             if need_salary_redraw {
+                                work_ui::redraw_hero_inplace(
+                                    &mut canvas,
+                                    &fonts,
+                                    &work_cfg,
+                                    &runtime,
+                                    now_dt,
+                                );
                                 let rect = if work_cfg.hero_mode == HeroMode::Countdown {
                                     RECT_HERO_SALARY
                                 } else {
                                     RECT_HERO_FULL
                                 };
-                                write_fb_rect_tuple(&pm, rect);
+                                write_fb_rect_tuple_wave(&canvas, rect, PartialWave::Gl16);
                             }
                             if need_reminder_redraw {
-                                write_fb_rect_tuple(&pm, RECT_CLOCK_REMINDER);
+                                work_ui::redraw_reminder_strip_inplace(
+                                    &mut canvas,
+                                    &fonts,
+                                    &work_cfg,
+                                    &runtime,
+                                    now_dt,
+                                );
+                                write_fb_rect_tuple_wave(&canvas, RECT_CLOCK_REMINDER, PartialWave::Gl16);
                             }
-                            if need_pet_redraw {
-                                write_fb_rect_tuple(&pm, RECT_CLOCK_PET);
-                            }
+                        }
+
+                        ScreenState::Clock {
+                            toast_deadline,
+                            last_minute,
+                            work_cfg,
+                            runtime,
+                            canvas,
                         }
                     }
                 }
                 ScreenState::FullscreenReminder {
-                    ref mut last_minute,
-                    ref work_cfg,
-                    ref mut runtime,
+                    mut last_minute,
+                    work_cfg,
+                    mut runtime,
+                    mut canvas,
                 } => {
                     let now_inst = Instant::now();
                     let now_dt = now_cn();
                     let mut return_to_clock = false;
-                    let mut redraw = false;
+                    let mut redraw_timer = false;
 
-                    if now_dt.minute() != *last_minute {
-                        *last_minute = now_dt.minute();
-                        let pm = render_fullscreen_reminder(&fonts, work_cfg, runtime, now_dt);
-                        write_framebuffer(&pm, RefreshMode::Flash);
+                    if now_dt.minute() != last_minute {
+                        last_minute = now_dt.minute();
+                        canvas = render_fullscreen_reminder(&fonts, &work_cfg, &runtime, now_dt);
+                        write_framebuffer(&canvas, RefreshMode::Flash);
                     }
 
                     if runtime.fullscreen_mode == FullscreenMode::Reminder
@@ -1149,7 +1295,7 @@ fn main() {
                         if runtime.rem_countdown_sec == 0 {
                             return_to_clock = true;
                         } else if runtime.rem_countdown_sec % 5 == 0 {
-                            redraw = true;
+                            redraw_timer = true;
                         }
                     }
 
@@ -1157,39 +1303,44 @@ fn main() {
                         let sl = shared_loc.lock().unwrap();
                         let city = sl.city.clone();
                         drop(sl);
-                        let cached = load_cached_weather();
-                        let pm = render_clock_dashboard_with_work(
+                        let cached = cached_weather.lock().unwrap().clone();
+                        let clk_canvas = render_clock_dashboard_with_work(
                             &fonts,
                             &city,
                             cached.as_ref(),
                             false,
                             Some(&ClockWorkView {
-                                cfg: work_cfg,
-                                runtime,
+                                cfg: &work_cfg,
+                                runtime: &runtime,
                                 now: now_dt,
                             }),
                         );
-                        write_framebuffer(&pm, RefreshMode::Flash);
-                        let today = format!("{:04}-{:02}-{:02}", now_dt.year(), now_dt.month(), now_dt.day());
-                        let cfg_moved = work_cfg.clone();
-                        let rt_moved = std::mem::replace(
-                            runtime,
-                            WorkRuntime::new(&cfg_moved, &today),
-                        );
-                        screen = ScreenState::Clock {
+                        write_framebuffer(&clk_canvas, RefreshMode::Flash);
+                        ScreenState::Clock {
                             toast_deadline: None,
                             last_minute: now_dt.minute(),
-                            work_cfg: cfg_moved,
-                            runtime: rt_moved,
-                        };
-                    } else if redraw {
-                        let pm = render_fullscreen_reminder(&fonts, work_cfg, runtime, now_dt);
-                        write_fb_rect_tuple(&pm, RECT_FS_TIMER);
+                            work_cfg,
+                            runtime,
+                            canvas: clk_canvas,
+                        }
+                    } else {
+                        if redraw_timer {
+                            work_ui::redraw_fs_timer_inplace(&mut canvas, &fonts, &work_cfg, &runtime);
+                            write_fb_rect_tuple_wave(&canvas, RECT_FS_TIMER, PartialWave::Du);
+                        }
+                        ScreenState::FullscreenReminder {
+                            last_minute,
+                            work_cfg,
+                            runtime,
+                            canvas,
+                        }
                     }
                 }
-                _ => {}
-            }
-            true
+                other => other,
+            };
+            let ms = next_poll_timeout_ms(&next_screen);
+            screen = Some(next_screen);
+            Some(ms)
         }
     });
 }

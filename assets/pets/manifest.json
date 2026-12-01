@@ -1,0 +1,8 @@
+{
+  "default": "ox",
+  "pets": [
+    "ox",
+    "cat",
+    "capybara"
+  ]
+}

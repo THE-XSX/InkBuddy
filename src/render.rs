@@ -6,7 +6,8 @@ use chrono::{Datelike, NaiveDate, Timelike};
 use std::fs::{self, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
@@ -54,7 +55,7 @@ pub const RECT_SEARCH_BAR: (u32, u32, u32, u32) = (168, 22, 714, 62);
 pub const RECT_MANUAL_HEADER_AND_BODY: (u32, u32, u32, u32) = (168, 22, 714, 524);
 pub const RECT_MANUAL_MIDDLE: (u32, u32, u32, u32) = (238, 22, 714, 454);
 pub const RECT_RESULTS_ONLY: (u32, u32, u32, u32) = (280, 22, 714, 412);
-pub const RECT_CLOCK_TOAST: (u32, u32, u32, u32) = (886, 60, 638, 60);
+pub const RECT_CLOCK_TOAST: (u32, u32, u32, u32) = (886, 22, 714, 58);
 #[allow(dead_code)]
 pub const RECT_HERO_COUNTDOWN: (u32, u32, u32, u32) = (60, 16, 726, 298);
 pub const RECT_HERO_SALARY: (u32, u32, u32, u32) = (364, 16, 726, 102);
@@ -70,7 +71,29 @@ pub enum FooterBtn {
     Exit,
 }
 
-static FB_LOCK: Mutex<()> = Mutex::new(());
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum PartialWave {
+    /// 含灰阶的局部卡片/桌宠（比 GC16 更少闪烁）
+    Gl16,
+    /// 高灰阶保真局刷
+    #[allow(dead_code)]
+    Gc16,
+    /// 黑白文字/按键/圆点极速局刷（~120ms）
+    Du,
+}
+
+pub(crate) fn read_battery_cached() -> crate::weather::BatteryInfo {
+    static CACHE: OnceLock<Mutex<(Instant, crate::weather::BatteryInfo)>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| {
+        Mutex::new((Instant::now() - Duration::from_secs(60), read_battery_info()))
+    });
+    let mut g = lock.lock().unwrap();
+    if g.0.elapsed() >= Duration::from_secs(30) {
+        g.1 = read_battery_info();
+        g.0 = Instant::now();
+    }
+    g.1.clone()
+}
 
 pub struct Fonts {
     #[allow(dead_code)]
@@ -489,8 +512,9 @@ pub(crate) fn draw_centered_bold_cjk(
     gray: u8,
 ) {
     let tw = measure_text(&fonts.cjk_bold, &fonts.bold, size, text);
+    let scaled = fonts.cjk_bold.as_scaled(PxScale::from(size));
     let tx = x + (w - tw) * 0.5;
-    let ty = y + (h - size) * 0.5 - size * 0.08;
+    let ty = y + (h - scaled.ascent() + scaled.descent()) * 0.5;
     draw_bold_cjk(pm, fonts, size, tx, ty, text, gray);
 }
 
@@ -506,13 +530,19 @@ pub(crate) fn draw_centered_bold_num(
     gray: u8,
 ) {
     let tw = measure_text(&fonts.bold, &fonts.cjk_bold, size, text);
+    let scaled = fonts.bold.as_scaled(PxScale::from(size));
+    let cap_h = scaled.ascent() * 0.73;
     let tx = x + (w - tw) * 0.5;
-    let ty = y + (h - size) * 0.5 - size * 0.08;
+    let ty = y + (h + cap_h) * 0.5 - scaled.ascent();
     draw_bold_num(pm, fonts, size, tx, ty, text, gray);
 }
 
 pub(crate) fn fit_text_size(font: &FontArc, fb: &FontArc, pref: f32, min_sz: f32, text: &str, max_w: f32) -> f32 {
-    let mut sz = pref;
+    let w0 = measure_text(font, fb, pref, text);
+    if w0 <= max_w || w0 <= 0.1 {
+        return pref;
+    }
+    let mut sz = (pref * (max_w / w0)).floor().clamp(min_sz, pref);
     while sz > min_sz && measure_text(font, fb, sz, text) > max_w {
         sz -= 1.0;
     }
@@ -523,16 +553,34 @@ pub(crate) fn truncate_text(font: &FontArc, fb: &FontArc, size: f32, text: &str,
     if measure_text(font, fb, size, text) <= max_w {
         return text.to_string();
     }
-    let ellipsis = "…";
-    let mut out = String::new();
+    let ell_w = measure_text(font, fb, size, "…");
+    let limit = (max_w - ell_w).max(0.0);
+    let scale = PxScale::from(size);
+    let sm = font.as_scaled(scale);
+    let sf = fb.as_scaled(scale);
+
+    let mut out = String::with_capacity(text.len());
+    let mut x = 0.0f32;
+    let mut prev = None;
     for ch in text.chars() {
-        out.push(ch);
-        if measure_text(font, fb, size, &format!("{}{}", out, ellipsis)) > max_w {
-            out.pop();
+        let mut gid = sm.glyph_id(ch);
+        let use_fb = gid.0 == 0 && ch != ' ';
+        let step = if use_fb {
+            gid = sf.glyph_id(ch);
+            prev = None;
+            sf.h_advance(gid)
+        } else {
+            let k = prev.map(|p| sm.kern(p, gid)).unwrap_or(0.0);
+            prev = Some(gid);
+            k + sm.h_advance(gid)
+        };
+        if x + step > limit {
             break;
         }
+        x += step;
+        out.push(ch);
     }
-    out.push_str(ellipsis);
+    out.push('…');
     out
 }
 
@@ -962,7 +1010,7 @@ pub fn render_dashboard(
 
     let now = now_cn();
     let wd_idx = now.weekday().num_days_from_monday() as usize;
-    let bat = read_battery_info();
+    let bat = read_battery_cached();
     let wf = WIDTH as f32;
 
     // 1. Header: Open whitespace layout (no heavy divider, no badge box)
@@ -977,7 +1025,16 @@ pub fn render_dashboard(
     let pill_w = 136.0;
     let pill_h = 40.0;
     let pill_y = 18.0;
-    fill_round_rect(&mut pm, pill_x, pill_y, pill_w, pill_h, 20.0, Some(SURFACE), None);
+    fill_round_rect(
+        &mut pm,
+        pill_x,
+        pill_y,
+        pill_w,
+        pill_h,
+        20.0,
+        Some(SURFACE),
+        Some((LINE_LIGHT, 1.2)),
+    );
     draw_pin_icon(&mut pm, pill_x + 20.0, pill_y + 20.0, 19.0, INK, 2.2);
     draw_centered_bold_cjk(
         &mut pm,
@@ -1165,17 +1222,29 @@ pub fn render_dashboard(
                 let span = (tmax - tmin).max(2.0);
                 let px0 = MARGIN + 46.0;
                 let px1 = wf - MARGIN - 46.0;
-                let top_y = box_y + 40.0;
-                let bot_y = box_y + 102.0;
+                let top_y = box_y + 38.0;
+                let bot_y = box_y + 92.0; // Keep >=20px clearance above max precipitation labels
+
+                let mid_y = (top_y + bot_y) * 0.5;
+                stroke_line_butt(&mut pm, MARGIN + 24.0, mid_y, wf - MARGIN - 24.0, mid_y, SURFACE_KEY, 1.0);
 
                 let mut pts = Vec::with_capacity(n);
+                let mut min_k = 0usize;
+                let mut max_k = 0usize;
                 for (k, &idx) in indices.iter().enumerate() {
                     let x = px0 + (px1 - px0) * (k as f32) / ((n - 1) as f32);
-                    let y = bot_y - (bot_y - top_y) * (((hourly.temperature_2m[idx] - tmin) / span) as f32);
+                    let temp_v = hourly.temperature_2m[idx];
+                    let y = bot_y - (bot_y - top_y) * (((temp_v - tmin) / span) as f32);
+                    if temp_v <= hourly.temperature_2m[indices[min_k]] {
+                        min_k = k;
+                    }
+                    if temp_v >= hourly.temperature_2m[indices[max_k]] {
+                        max_k = k;
+                    }
                     pts.push((x, y, idx));
                 }
 
-                // 1) Hatched precipitation bars behind curve
+                // 1) Hatched precipitation bars behind curve (capped at 32px)
                 for &(x, _, idx) in &pts {
                     let pop = hourly
                         .precipitation_probability
@@ -1183,21 +1252,24 @@ pub fn render_dashboard(
                         .and_then(|v| *v)
                         .unwrap_or(0);
                     if pop > 0 {
-                        let bh = (38.0 * (pop as f32 / 100.0)).max(9.0);
-                        let bw = 28.0;
+                        let bh = (32.0 * (pop as f32 / 100.0)).max(8.0);
+                        let bw = 26.0;
                         let by = base_y - bh;
                         fill_hatched_round_rect(&mut pm, x - bw * 0.5, by, bw, bh, 2.0, 1.4);
                         let plbl = format!("{}%", pop);
-                        let pw = measure_text(&fonts.bold, &fonts.cjk_bold, 19.0, &plbl);
-                        draw_bold_num(&mut pm, fonts, 19.0, x - pw * 0.5, by - 23.0, &plbl, INK);
+                        let pw = measure_text(&fonts.bold, &fonts.cjk_bold, 18.0, &plbl);
+                        draw_bold_num(&mut pm, fonts, 18.0, x - pw * 0.5, by - 21.0, &plbl, INK_SUB);
                     }
                 }
 
-                // 2) Temperature polyline
+                // 2) Smooth cubic Bezier temperature curve
                 let mut pb = PathBuilder::new();
                 pb.move_to(pts[0].0, pts[0].1);
-                for &(x, y, _) in &pts[1..] {
-                    pb.line_to(x, y);
+                for i in 0..(pts.len() - 1) {
+                    let (x0, y0, _) = pts[i];
+                    let (x1, y1, _) = pts[i + 1];
+                    let cx = (x0 + x1) * 0.5;
+                    pb.cubic_to(cx, y0, cx, y1, x1, y1);
                 }
                 if let Some(path) = pb.finish() {
                     let st = Stroke {
@@ -1209,12 +1281,20 @@ pub fn render_dashboard(
                     pm.stroke_path(&path, &gray_paint(INK), &st, Transform::identity(), None);
                 }
 
-                // 3) Hollow circle nodes, large bold temp & hour labels
-                for &(x, y, idx) in &pts {
-                    fill_circle(&mut pm, x, y, 5.5, Some(PAPER), Some((INK, 2.8)));
+                // 3) Extrema highlighted nodes, bold temp & hour labels
+                for (k, &(x, y, idx)) in pts.iter().enumerate() {
+                    let is_extrema = k == min_k || k == max_k;
+                    fill_circle(
+                        &mut pm,
+                        x,
+                        y,
+                        if is_extrema { 5.8 } else { 5.0 },
+                        Some(if is_extrema { INK } else { PAPER }),
+                        Some((INK, 2.6)),
+                    );
                     let tlbl = format!("{}°", hourly.temperature_2m[idx].round() as i32);
-                    let tw = measure_text(&fonts.bold, &fonts.cjk_bold, 24.0, &tlbl);
-                    draw_bold_num(&mut pm, fonts, 24.0, x - tw * 0.5, y - 34.0, &tlbl, INK);
+                    let tw = measure_text(&fonts.bold, &fonts.cjk_bold, 23.0, &tlbl);
+                    draw_bold_num(&mut pm, fonts, 23.0, x - tw * 0.5, y - 32.0, &tlbl, INK);
 
                     let hh = hourly.time[idx]
                         .split('T')
@@ -1222,8 +1302,8 @@ pub fn render_dashboard(
                         .map(|s| &s[..2.min(s.len())])
                         .unwrap_or("00");
                     let htxt = format!("{}h", hh);
-                    let hw = measure_text(&fonts.mono, &fonts.cjk_bold, 22.0, &htxt);
-                    draw_bold_mono(&mut pm, fonts, 22.0, x - hw * 0.5, base_y + 10.0, &htxt, INK);
+                    let hw = measure_text(&fonts.mono, &fonts.cjk_bold, 21.0, &htxt);
+                    draw_bold_mono(&mut pm, fonts, 21.0, x - hw * 0.5, base_y + 10.0, &htxt, INK_SUB);
                 }
             }
         }
@@ -1341,8 +1421,13 @@ fn draw_footer_button(pm: &mut Pixmap, fonts: &Fonts, btn: FooterBtn, label: &st
     let r = footer_button_rect(btn);
     let bg = if btn == FooterBtn::Exit { INK } else { SURFACE };
     let fg = if btn == FooterBtn::Exit { PAPER } else { INK };
+    let border = if btn == FooterBtn::Exit {
+        None
+    } else {
+        Some((LINE_LIGHT, 1.2))
+    };
 
-    fill_round_rect(pm, r.x, r.y, r.w, r.h, 10.0, Some(bg), None);
+    fill_round_rect(pm, r.x, r.y, r.w, r.h, 10.0, Some(bg), border);
 
     let txt_w = measure_text(&fonts.cjk_bold, &fonts.bold, 24.0, label);
     let icon_gap = 8.0f32;
@@ -1350,18 +1435,20 @@ fn draw_footer_button(pm: &mut Pixmap, fonts: &Fonts, btn: FooterBtn, label: &st
     let total_w = txt_w + icon_gap + icon_sz;
     let start_x = r.x + (r.w - total_w) * 0.5;
     let cy = r.y + r.h * 0.5;
+    let scaled = fonts.cjk_bold.as_scaled(PxScale::from(24.0));
+    let txt_y = r.y + (r.h - scaled.ascent() + scaled.descent()) * 0.5;
 
     match btn {
         FooterBtn::Refresh => {
             draw_refresh_icon(pm, start_x + icon_sz * 0.5, cy, icon_sz, fg, 2.6);
-            draw_bold_cjk(pm, fonts, 24.0, start_x + icon_sz + icon_gap, r.y + 13.0, label, fg);
+            draw_bold_cjk(pm, fonts, 24.0, start_x + icon_sz + icon_gap, txt_y, label, fg);
         }
         FooterBtn::Clock => {
             draw_clock_icon(pm, start_x + icon_sz * 0.5, cy, icon_sz, fg, 2.4);
-            draw_bold_cjk(pm, fonts, 24.0, start_x + icon_sz + icon_gap, r.y + 13.0, label, fg);
+            draw_bold_cjk(pm, fonts, 24.0, start_x + icon_sz + icon_gap, txt_y, label, fg);
         }
         FooterBtn::Exit => {
-            draw_bold_cjk(pm, fonts, 24.0, start_x, r.y + 13.0, label, fg);
+            draw_bold_cjk(pm, fonts, 24.0, start_x, txt_y, label, fg);
             draw_arrow_right_icon(pm, start_x + txt_w + icon_gap + icon_sz * 0.5, cy, icon_sz, fg, 2.6);
         }
     }
@@ -1622,7 +1709,16 @@ pub fn render_city_edit(fonts: &Fonts, st: &EditState) -> Pixmap {
     // Header with single clean anchor line
     draw_bold_cjk(&mut pm, fonts, 36.0, MARGIN, 18.0, "城市与定位设置", INK);
     let cbtn = cancel_btn_rect();
-    fill_round_rect(&mut pm, cbtn.x, cbtn.y, cbtn.w, cbtn.h, 10.0, Some(SURFACE), None);
+    fill_round_rect(
+        &mut pm,
+        cbtn.x,
+        cbtn.y,
+        cbtn.w,
+        cbtn.h,
+        10.0,
+        Some(SURFACE),
+        Some((LINE_LIGHT, 1.2)),
+    );
     draw_centered_bold_cjk(&mut pm, fonts, 22.0, cbtn.x, cbtn.y, cbtn.w, cbtn.h, "取消", INK);
     stroke_line_butt(&mut pm, MARGIN, 78.0, WIDTH as f32 - MARGIN, 78.0, INK, 2.0);
 
@@ -1892,7 +1988,7 @@ fn render_manual_tab(pm: &mut Pixmap, fonts: &Fonts, st: &EditState) {
 
 fn draw_page_button(pm: &mut Pixmap, fonts: &Fonts, r: RectF, label: &str, enabled: bool) {
     if enabled {
-        fill_round_rect(pm, r.x, r.y, r.w, r.h, 8.0, Some(SURFACE), None);
+        fill_round_rect(pm, r.x, r.y, r.w, r.h, 8.0, Some(SURFACE), Some((LINE_LIGHT, 1.2)));
         draw_centered_bold_cjk(pm, fonts, 22.0, r.x, r.y, r.w, r.h, label, INK);
     } else {
         draw_centered_bold_cjk(pm, fonts, 22.0, r.x, r.y, r.w, r.h, label, INK_DISABLED);
@@ -1970,22 +2066,54 @@ pub fn hit_test_edit(sx: u32, sy: u32, st: &EditState) -> Option<EditHit> {
 // Framebuffer Output (Kobo FB + FBInk)
 // =========================================================================
 
+struct FbDevice {
+    file: Option<fs::File>,
+    mirror: Vec<u8>,
+    mirror_valid: bool,
+}
+
+static FB_DEV: OnceLock<Mutex<FbDevice>> = OnceLock::new();
+
+fn fb_device() -> &'static Mutex<FbDevice> {
+    FB_DEV.get_or_init(|| {
+        Mutex::new(FbDevice {
+            file: OpenOptions::new().read(true).write(true).open(FB_PATH).ok(),
+            mirror: vec![255u8; (STRIDE_PX * 4 * HEIGHT) as usize],
+            mirror_valid: false,
+        })
+    })
+}
+
+fn open_fb_if_needed(dev: &mut FbDevice) {
+    if dev.file.is_none() {
+        dev.file = OpenOptions::new().read(true).write(true).open(FB_PATH).ok();
+    }
+}
+
+fn flush_mirror_band(dev: &mut FbDevice, start: usize, end: usize) {
+    open_fb_if_needed(dev);
+    if let Some(ref mut fb) = dev.file {
+        let _ = fb.seek(SeekFrom::Start(start as u64));
+        let _ = fb.write_all(&dev.mirror[start..end]);
+    }
+}
+
 pub fn write_framebuffer(pm: &Pixmap, mode: RefreshMode) {
     let stride_bytes = (STRIDE_PX * 4) as usize;
     let row_bytes = (WIDTH * 4) as usize;
-    let mut full = vec![255u8; stride_bytes * (HEIGHT as usize)];
     let src = pm.data();
+
+    let mut guard = fb_device().lock().unwrap();
+    let dev = &mut *guard;
     for y in 0..(HEIGHT as usize) {
         let s0 = y * row_bytes;
         let d0 = y * stride_bytes;
-        full[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
+        dev.mirror[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
     }
+    dev.mirror_valid = true;
 
-    let _guard = FB_LOCK.lock().unwrap();
-    if let Ok(mut fb) = OpenOptions::new().read(true).write(true).open(FB_PATH) {
-        let _ = fb.seek(SeekFrom::Start(0));
-        let _ = fb.write_all(&full);
-    }
+    let total_bytes = dev.mirror.len();
+    flush_mirror_band(dev, 0, total_bytes);
 
     let mut cmd = Command::new(FBINK_BIN);
     cmd.args(["-q", "-s", "-W", "GC16", "-D", "ORDERED"]);
@@ -1995,22 +2123,50 @@ pub fn write_framebuffer(pm: &Pixmap, mode: RefreshMode) {
     let _ = cmd.status();
 }
 
+#[allow(dead_code)]
 pub fn write_framebuffer_rect(pm: &Pixmap, top: u32, left: u32, width: u32, height: u32) {
+    write_framebuffer_rect_wave(pm, top, left, width, height, PartialWave::Gl16);
+}
+
+pub fn write_framebuffer_rect_wave(
+    pm: &Pixmap,
+    top: u32,
+    left: u32,
+    width: u32,
+    height: u32,
+    wave: PartialWave,
+) {
     let top = top.min(HEIGHT - 1);
     let left = left.min(WIDTH - 1);
     let width = width.min(WIDTH - left);
     let height = height.min(HEIGHT - top);
+    if width == 0 || height == 0 {
+        return;
+    }
 
-    let stride_bytes = (STRIDE_PX * 4) as u64;
+    let stride_bytes = (STRIDE_PX * 4) as usize;
     let src_stride = (WIDTH * 4) as usize;
     let row_bytes = (width * 4) as usize;
     let src = pm.data();
 
-    let _guard = FB_LOCK.lock().unwrap();
-    if let Ok(mut fb) = OpenOptions::new().read(true).write(true).open(FB_PATH) {
+    let mut guard = fb_device().lock().unwrap();
+    let dev = &mut *guard;
+    open_fb_if_needed(dev);
+
+    if dev.mirror_valid {
+        for r in 0..(height as usize) {
+            let y = top as usize + r;
+            let s0 = y * src_stride + (left as usize) * 4;
+            let d0 = y * stride_bytes + (left as usize) * 4;
+            dev.mirror[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
+        }
+        let band_start = (top as usize) * stride_bytes;
+        let band_end = ((top + height) as usize) * stride_bytes;
+        flush_mirror_band(dev, band_start, band_end);
+    } else if let Some(ref mut fb) = dev.file {
         for r in 0..height {
             let y = top + r;
-            let off = (y as u64) * stride_bytes + (left as u64) * 4;
+            let off = (y as u64) * (stride_bytes as u64) + (left as u64) * 4;
             let s0 = (y as usize) * src_stride + (left as usize) * 4;
             let _ = fb.seek(SeekFrom::Start(off));
             let _ = fb.write_all(&src[s0..s0 + row_bytes]);
@@ -2018,9 +2174,19 @@ pub fn write_framebuffer_rect(pm: &Pixmap, top: u32, left: u32, width: u32, heig
     }
 
     let rect_arg = format!("top={},left={},width={},height={}", top, left, width, height);
-    let _ = Command::new(FBINK_BIN)
-        .args(["-q", "-s", &rect_arg, "-W", "GC16", "-D", "ORDERED"])
-        .status();
+    let mut cmd = Command::new(FBINK_BIN);
+    match wave {
+        PartialWave::Du => {
+            cmd.args(["-q", "-s", &rect_arg, "-W", "DU"]);
+        }
+        PartialWave::Gl16 => {
+            cmd.args(["-q", "-s", &rect_arg, "-W", "GL16", "-D", "ORDERED"]);
+        }
+        PartialWave::Gc16 => {
+            cmd.args(["-q", "-s", &rect_arg, "-W", "GC16", "-D", "ORDERED"]);
+        }
+    }
+    let _ = cmd.status();
 }
 
 pub fn flash_button_feedback(fonts: &Fonts, text: &str, btn: FooterBtn) {
@@ -2037,16 +2203,29 @@ pub fn flash_button_feedback(fonts: &Fonts, text: &str, btn: FooterBtn) {
     fill_round_rect(&mut pm, 0.0, 0.0, btn_w as f32, btn_h as f32, 10.0, Some(bg), None);
     draw_centered_bold_cjk(&mut pm, fonts, 24.0, 0.0, 0.0, btn_w as f32, btn_h as f32, text, fg);
 
-    let stride_bytes = (STRIDE_PX * 4) as u64;
+    let stride_bytes = (STRIDE_PX * 4) as usize;
     let row_bytes = (btn_w * 4) as usize;
     let src = pm.data();
 
-    let _guard = FB_LOCK.lock().unwrap();
-    if let Ok(mut fb) = OpenOptions::new().read(true).write(true).open(FB_PATH) {
-        for r in 0..btn_h {
-            let off = ((y_b0 + r) as u64) * stride_bytes + (x0 as u64) * 4;
+    let mut guard = fb_device().lock().unwrap();
+    let dev = &mut *guard;
+    open_fb_if_needed(dev);
+
+    if dev.mirror_valid {
+        for row in 0..(btn_h as usize) {
+            let y = y_b0 as usize + row;
+            let d0 = y * stride_bytes + (x0 as usize) * 4;
+            let s0 = row * row_bytes;
+            dev.mirror[d0..d0 + row_bytes].copy_from_slice(&src[s0..s0 + row_bytes]);
+        }
+        let band_start = (y_b0 as usize) * stride_bytes;
+        let band_end = ((y_b0 + btn_h) as usize) * stride_bytes;
+        flush_mirror_band(dev, band_start, band_end);
+    } else if let Some(ref mut fb) = dev.file {
+        for row in 0..btn_h {
+            let off = ((y_b0 + row) as u64) * (stride_bytes as u64) + (x0 as u64) * 4;
+            let s0 = (row as usize) * row_bytes;
             let _ = fb.seek(SeekFrom::Start(off));
-            let s0 = (r as usize) * row_bytes;
             let _ = fb.write_all(&src[s0..s0 + row_bytes]);
         }
     }
@@ -2101,7 +2280,7 @@ pub fn render_clock_dashboard_with_work(
     };
     draw_bold_cjk(&mut pm, fonts, 22.0, MARGIN, top_y, &city_summary, INK_SUB);
 
-    let bat = read_battery_info();
+    let bat = read_battery_cached();
     let bat_x = WIDTH as f32 - MARGIN - 34.0;
     draw_battery_icon(&mut pm, bat_x, top_y, bat.percent, bat.charging);
     if let Some(pct) = bat.percent {
@@ -2199,6 +2378,16 @@ pub fn render_clock_dashboard_with_work(
         let toast_x = (WIDTH as f32 - toast_w) * 0.5;
         let toast_y = 892.0f32;
 
+        fill_round_rect(
+            &mut pm,
+            toast_x - 3.0,
+            toast_y - 3.0,
+            toast_w + 6.0,
+            toast_h + 6.0,
+            (toast_h + 6.0) * 0.5,
+            Some(PAPER),
+            None,
+        );
         fill_round_rect(&mut pm, toast_x, toast_y, toast_w, toast_h, toast_h * 0.5, Some(INK), None);
         draw_centered_bold_cjk(
             &mut pm,
@@ -2469,7 +2658,7 @@ mod tests {
         let pm_v2_offwork = crate::work_ui::render_fullscreen_reminder(&fonts, &wcfg, &wrt, fake_mon);
 
         wcfg.hero_mode = crate::work_mode::HeroMode::Countdown;
-        wcfg.pet_kind = crate::work_mode::PetKind::Cat;
+        wcfg.pet_kind = crate::work_mode::PetKind::new("cat");
         wrt.knock_active = false;
         wrt.dismiss_banner();
         let pm_clk_work_idle = render_clock_dashboard_with_work(
@@ -2491,7 +2680,7 @@ mod tests {
         wst.tab = crate::work_ui::SettingsTab::Reminders;
         let pm_ws_3 = crate::work_ui::render_work_settings(&fonts, &wst);
 
-        wcfg.pet_kind = crate::work_mode::PetKind::Capybara;
+        wcfg.pet_kind = crate::work_mode::PetKind::new("capybara");
         wrt.trigger_knock(&wcfg, fake_mon, false);
         let pm_clk_capy = render_clock_dashboard_with_work(
             &fonts,

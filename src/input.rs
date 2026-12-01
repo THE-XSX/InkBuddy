@@ -68,7 +68,8 @@ mod imp {
 
     fn drain_events(file: &mut File, out: &mut Vec<InputEvent>) {
         let ev_size = std::mem::size_of::<InputEvent>();
-        let mut buf = [0u8; 512];
+        // Align buffer to 32 events so 64-bit hosts never truncate a trailing InputEvent
+        let mut buf = [0u8; 32 * std::mem::size_of::<InputEvent>()];
         loop {
             match file.read(&mut buf) {
                 Ok(0) => break,
@@ -76,7 +77,9 @@ mod imp {
                     let count = n / ev_size;
                     for i in 0..count {
                         let ev = unsafe {
-                            std::ptr::read_unaligned(buf.as_ptr().add(i * ev_size) as *const InputEvent)
+                            std::ptr::read_unaligned(
+                                buf.as_ptr().add(i * ev_size) as *const InputEvent,
+                            )
                         };
                         out.push(ev);
                     }
@@ -90,9 +93,13 @@ mod imp {
         }
     }
 
+    /// Callback return value:
+    /// - `None`: exit the event loop
+    /// - `Some(-1)`: no scheduled work, sleep indefinitely until touch or power key
+    /// - `Some(ms)`: wake up at most `ms` milliseconds later with `InputMsg::Tick`
     pub fn run_event_loop<F>(mut on_msg: F)
     where
-        F: FnMut(InputMsg) -> bool,
+        F: FnMut(InputMsg) -> Option<i32>,
     {
         let Ok(mut f_touch) = OpenOptions::new()
             .read(true)
@@ -130,7 +137,28 @@ mod imp {
         let mut last_tap = Instant::now() - std::time::Duration::from_secs(2);
         let mut events = Vec::with_capacity(64);
 
+        let mut next_tick_at: Option<Instant> = None;
+        let update_deadline = |next_tick_at: &mut Option<Instant>, ms: i32| {
+            *next_tick_at = if ms < 0 {
+                None
+            } else {
+                Some(Instant::now() + std::time::Duration::from_millis(ms as u64))
+            };
+        };
+
         loop {
+            let timeout_ms: i32 = match next_tick_at {
+                None => -1,
+                Some(deadline) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        0
+                    } else {
+                        deadline.duration_since(now).as_millis().min(i32::MAX as u128) as i32
+                    }
+                }
+            };
+
             let mut pfds = [
                 libc::pollfd {
                     fd: f_touch.as_raw_fd(),
@@ -144,7 +172,7 @@ mod imp {
                 },
             ];
             let nfds = if f_keys.is_some() { 2 } else { 1 };
-            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, 500) };
+            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, timeout_ms) };
             if rc < 0 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::EINTR) {
@@ -153,8 +181,9 @@ mod imp {
                 break;
             }
             if rc == 0 {
-                if !on_msg(InputMsg::Tick) {
-                    return;
+                match on_msg(InputMsg::Tick) {
+                    Some(ms) => update_deadline(&mut next_tick_at, ms),
+                    None => return,
                 }
                 continue;
             }
@@ -201,14 +230,33 @@ mod imp {
                     }
 
                     if released {
-                        if last_tap.elapsed().as_millis() < 140 {
+                        if last_tap.elapsed().as_millis() < 120 {
                             continue;
                         }
                         last_tap = Instant::now();
                         let (sx, sy) = raw_to_screen(rx, ry, max_x, max_y);
-                        if !on_msg(InputMsg::Tap(sx, sy)) {
-                            return;
+                        let t0 = Instant::now();
+                        match on_msg(InputMsg::Tap(sx, sy)) {
+                            Some(ms) => update_deadline(&mut next_tick_at, ms),
+                            None => return,
                         }
+                        // Discard queued touches accumulated during slow ops (network/full flash)
+                        if t0.elapsed().as_millis() >= 220 {
+                            let mut discard = Vec::new();
+                            drain_events(&mut f_touch, &mut discard);
+                            touch_down = false;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Fire Tick promptly even under continuous touch input so animations/reminders don't starve
+            if let Some(deadline) = next_tick_at {
+                if Instant::now() >= deadline {
+                    match on_msg(InputMsg::Tick) {
+                        Some(ms) => update_deadline(&mut next_tick_at, ms),
+                        None => return,
                     }
                 }
             }
@@ -221,7 +269,7 @@ mod imp {
     use super::InputMsg;
     pub fn run_event_loop<F>(_on_msg: F)
     where
-        F: FnMut(InputMsg) -> bool,
+        F: FnMut(InputMsg) -> Option<i32>,
     {
     }
 }

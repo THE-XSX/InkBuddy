@@ -29,22 +29,27 @@ fn default_reminder_interval() -> u64 {
     30
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PetKind {
-    #[default]
-    Ox,
-    Cat,
-    Capybara,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct PetKind(pub String);
+
+impl Default for PetKind {
+    fn default() -> Self {
+        Self(crate::pets::default_pet_id().to_string())
+    }
 }
 
 impl PetKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            PetKind::Ox => "牛马",
-            PetKind::Cat => "小猫",
-            PetKind::Capybara => "水豚",
-        }
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn id(&self) -> &str {
+        &self.0
+    }
+
+    pub fn label(&self) -> &str {
+        crate::pets::pet_label(&self.0)
     }
 }
 
@@ -216,7 +221,7 @@ impl Default for WorkModeConfig {
             stealth_mode: false,
             must_confirm_reminder: false,
             reminders: default_reminders(),
-            pet_kind: PetKind::Ox,
+            pet_kind: PetKind::default(),
             hero_mode: HeroMode::Countdown,
         }
     }
@@ -224,27 +229,34 @@ impl Default for WorkModeConfig {
 
 impl WorkModeConfig {
     pub fn sanitize(&mut self) {
+        if !crate::pets::is_valid_pet(self.pet_kind.id()) {
+            self.pet_kind = PetKind::default();
+        }
+        if self.workdays.iter().all(|&b| !b) {
+            self.workdays = default_workdays();
+        }
         self.start_minutes = self.start_minutes.min(23 * 60 + 25);
         self.end_minutes = self.end_minutes.clamp(self.start_minutes + 30, 23 * 60 + 55);
         if !self.monthly_salary.is_finite() || self.monthly_salary < 0.0 {
             self.monthly_salary = 0.0;
         }
-        if self.knock_interval_secs < 2 {
-            self.knock_interval_secs = 2;
-        } else if self.knock_interval_secs > 60 {
-            self.knock_interval_secs = 60;
-        }
-        if self.reminder_interval_mins < 1 {
-            self.reminder_interval_mins = 1;
-        } else if self.reminder_interval_mins > 180 {
-            self.reminder_interval_mins = 180;
-        }
+        self.knock_interval_secs = self.knock_interval_secs.clamp(2, 60);
+        self.reminder_interval_mins = self.reminder_interval_mins.clamp(1, 180);
         if self.knock_items.is_empty() {
             self.knock_items = default_knock_items();
         }
         if self.reminders.is_empty() {
             self.reminders = default_reminders();
         }
+    }
+
+    pub fn salary_per_knock(&self) -> f64 {
+        if self.monthly_salary <= 0.0 {
+            return 0.0;
+        }
+        let daily = self.monthly_salary / self.monthly_work_days();
+        let per_sec = daily / self.daily_work_seconds();
+        per_sec * (self.knock_interval_secs.max(1) as f64)
     }
 
     pub fn workday_count(&self) -> usize {
@@ -611,7 +623,7 @@ impl WorkStats {
 
     pub fn save(&self) {
         if let Ok(s) = serde_json::to_string(self) {
-            let _ = fs::write(WORK_STATS_PATH, s);
+            crate::weather::atomic_write(WORK_STATS_PATH, s);
         }
     }
 
@@ -671,6 +683,9 @@ pub struct WorkRuntime {
     pub last_sec_tick: Instant,
     pub last_phase: Option<WorkPhase>,
     pub stats_dirty_knocks: u64,
+    pub stats_dirty: bool,
+    pub last_stats_save: Instant,
+    pub manual_combo: u8,
 }
 
 impl WorkRuntime {
@@ -695,6 +710,18 @@ impl WorkRuntime {
             last_sec_tick: now,
             last_phase: None,
             stats_dirty_knocks: 0,
+            stats_dirty: false,
+            last_stats_save: now,
+            manual_combo: 0,
+        }
+    }
+
+    pub fn flush_stats(&mut self) {
+        if self.stats_dirty {
+            self.stats.save();
+            self.stats_dirty = false;
+            self.stats_dirty_knocks = 0;
+            self.last_stats_save = Instant::now();
         }
     }
 
@@ -714,14 +741,17 @@ impl WorkRuntime {
         manual: bool,
     ) -> bool {
         let today = format!("{:04}-{:02}-{:02}", now_dt.year(), now_dt.month(), now_dt.day());
-        self.stats.ensure_date(&today);
+        if self.stats.date != today {
+            self.stats.ensure_date(&today);
+            self.stats_dirty = true;
+        }
 
-        let prog = compute_work_progress(cfg, now_dt, self.stats.extra_salary_earned);
-        let active_items: Vec<&KnockItem> = cfg
+        // Zero-allocation rotation over active knock items
+        let active_cnt = cfg
             .knock_items
             .iter()
             .filter(|it| it.enabled && (!it.is_salary || cfg.monthly_salary > 0.0))
-            .collect();
+            .count();
 
         let fallback = KnockItem {
             label: "好运".to_string(),
@@ -729,28 +759,52 @@ impl WorkRuntime {
             is_salary: false,
             enabled: true,
         };
-        let item = if active_items.is_empty() {
+        let item = if active_cnt == 0 {
             cfg.knock_items.iter().find(|it| it.enabled).unwrap_or(&fallback)
         } else {
-            let idx = self.knock_cursor % active_items.len();
+            let idx = self.knock_cursor % active_cnt;
             self.knock_cursor = self.knock_cursor.wrapping_add(1);
-            active_items[idx]
+            cfg.knock_items
+                .iter()
+                .filter(|it| it.enabled && (!it.is_salary || cfg.monthly_salary > 0.0))
+                .nth(idx)
+                .unwrap_or(&fallback)
         };
 
-        let (bubble, delta, is_salary_hit) = resolve_knock_popup(cfg, &prog, item);
+        let (mut bubble, delta, is_salary_hit) = if item.is_salary && cfg.monthly_salary > 0.0 {
+            let d = cfg.salary_per_knock();
+            (format!("{} +{}元", item.label, format_money_delta(d)), d, true)
+        } else {
+            (
+                format!("{} +{}", item.label, format_amount_compact(item.amount)),
+                item.amount,
+                false,
+            )
+        };
+
+        let now = Instant::now();
+        if manual {
+            if self.knock_active {
+                self.manual_combo = self.manual_combo.saturating_add(1).max(2);
+                bubble = format!("{} ×{}", bubble, self.manual_combo);
+            } else {
+                self.manual_combo = 1;
+            }
+        } else {
+            self.manual_combo = 0;
+        }
+
         self.stats.record(&item.label, delta, is_salary_hit);
         self.last_bubble = bubble;
         self.knock_active = true;
-
-        let now = Instant::now();
         self.knock_anim_until = Some(now + Duration::from_millis(1300));
-        let interval_s = cfg.knock_interval_secs.max(2);
-        self.next_knock_at = now + Duration::from_secs(interval_s);
+        self.next_knock_at = now + Duration::from_secs(cfg.knock_interval_secs.max(2));
 
+        // Throttle flash writes: flush every 20 knocks or >= 60s elapsed
+        self.stats_dirty = true;
         self.stats_dirty_knocks += 1;
-        if manual || self.stats_dirty_knocks >= 5 {
-            self.stats.save();
-            self.stats_dirty_knocks = 0;
+        if self.stats_dirty_knocks >= 20 || self.last_stats_save.elapsed() >= Duration::from_secs(60) {
+            self.flush_stats();
         }
         is_salary_hit
     }

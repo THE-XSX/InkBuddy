@@ -2,8 +2,21 @@ use crate::work_mode::WorkModeConfig;
 use chrono::{DateTime, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Write to a `.tmp` file then rename so sudden power loss never truncates config/cache files.
+pub fn atomic_write(path: &str, data: impl AsRef<[u8]>) {
+    let tmp = format!("{}.tmp", path);
+    if fs::write(&tmp, data.as_ref()).is_ok() {
+        if fs::rename(&tmp, path).is_ok() {
+            return;
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    let _ = fs::write(path, data.as_ref());
+}
 
 pub const CONFIG_PATH: &str = "/mnt/onboard/.adds/alpine/weather_config.json";
 pub const LOC_CACHE_PATH: &str = "/mnt/onboard/.adds/alpine/loc_cache.json";
@@ -208,7 +221,8 @@ pub fn build_agent() -> ureq::Agent {
         .build();
     let cfg = ureq::Agent::config_builder()
         .tls_config(tls)
-        .timeout_global(Some(Duration::from_secs(9)))
+        .timeout_connect(Some(Duration::from_secs(3)))
+        .timeout_global(Some(Duration::from_secs(6)))
         .user_agent("InkBuddy/1.0")
         .build();
     ureq::Agent::new_with_config(cfg)
@@ -229,7 +243,7 @@ pub fn read_config() -> AppConfig {
 
 pub fn save_config(cfg: &AppConfig) {
     if let Ok(s) = serde_json::to_string_pretty(cfg) {
-        let _ = fs::write(CONFIG_PATH, s);
+        atomic_write(CONFIG_PATH, s);
     }
 }
 
@@ -242,7 +256,7 @@ pub fn write_loc_cache(cfg: &AppConfig, city: &str, lat: f64, lon: f64) {
         ts: epoch_secs(),
     };
     if let Ok(s) = serde_json::to_string(&cache) {
-        let _ = fs::write(LOC_CACHE_PATH, s);
+        atomic_write(LOC_CACHE_PATH, s);
     }
 }
 
@@ -256,49 +270,87 @@ fn config_sig(cfg: &AppConfig) -> String {
 
 const CHINA_CITIES_TSV: &str = include_str!("china_cities.tsv");
 
+struct CityRow {
+    is_major: bool,
+    zh: &'static str,
+    region: &'static str,
+    lat: f64,
+    lon: f64,
+    keys: &'static str,
+    primary_key_len: usize,
+}
+
+static CHINA_CITY_INDEX: OnceLock<Vec<CityRow>> = OnceLock::new();
+
+fn china_city_index() -> &'static [CityRow] {
+    CHINA_CITY_INDEX
+        .get_or_init(|| {
+            let mut rows = Vec::with_capacity(3200);
+            for line in CHINA_CITIES_TSV.lines() {
+                let mut cols = line.split('\t');
+                let (Some(major_s), Some(zh), Some(region), Some(lat_s), Some(lon_s), Some(keys)) = (
+                    cols.next(),
+                    cols.next(),
+                    cols.next(),
+                    cols.next(),
+                    cols.next(),
+                    cols.next(),
+                ) else {
+                    continue;
+                };
+                if let (Ok(lat), Ok(lon)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) {
+                    let primary_key_len = keys.split('|').next().map_or(0, |k| k.len());
+                    rows.push(CityRow {
+                        is_major: major_s == "1",
+                        zh,
+                        region,
+                        lat,
+                        lon,
+                        keys,
+                        primary_key_len,
+                    });
+                }
+            }
+            rows
+        })
+        .as_slice()
+}
+
 fn search_local_china_cities(query: &str) -> Vec<(u8, CityCandidate)> {
     let q_trim = query.trim();
     if q_trim.is_empty() {
         return Vec::new();
     }
+    let q_is_ascii = q_trim.is_ascii();
     let q_norm: String = q_trim
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect();
 
-    let mut scored: Vec<(u8, usize, CityCandidate)> = Vec::new();
-    for line in CHINA_CITIES_TSV.lines() {
-        let mut cols = line.split('\t');
-        let (Some(major_s), Some(zh), Some(region), Some(lat_s), Some(lon_s), Some(keys)) = (
-            cols.next(),
-            cols.next(),
-            cols.next(),
-            cols.next(),
-            cols.next(),
-            cols.next(),
-        ) else {
-            continue;
-        };
-        let is_major = major_s == "1";
-        let rank: Option<u8> = if zh == q_trim {
-            Some(if is_major { 0 } else { 1 })
-        } else if !q_trim.is_ascii() && zh.contains(q_trim) {
-            Some(if is_major { 2 } else { 3 })
+    let mut scored: Vec<(u8, usize, &'static CityRow)> = Vec::with_capacity(64);
+    for row in china_city_index() {
+        let rank: Option<u8> = if !q_is_ascii && row.zh == q_trim {
+            Some(if row.is_major { 0 } else { 1 })
+        } else if !q_is_ascii && row.zh.contains(q_trim) {
+            Some(if row.is_major { 2 } else { 3 })
         } else if !q_norm.is_empty() {
             let mut best: Option<u8> = None;
-            for k in keys.split('|') {
+            for k in row.keys.split('|') {
                 let r = if k == q_norm {
-                    Some(if is_major { 0 } else { 1 })
+                    Some(if row.is_major { 0 } else { 1 })
                 } else if k.starts_with(&q_norm) {
-                    Some(if is_major { 2 } else { 3 })
+                    Some(if row.is_major { 2 } else { 3 })
                 } else if q_norm.len() >= 3 && k.contains(&q_norm) {
-                    Some(if is_major { 4 } else { 5 })
+                    Some(if row.is_major { 4 } else { 5 })
                 } else {
                     None
                 };
                 if let Some(rv) = r {
                     best = Some(best.map_or(rv, |b| b.min(rv)));
+                    if rv == 0 {
+                        break;
+                    }
                 }
             }
             best
@@ -307,25 +359,26 @@ fn search_local_china_cities(query: &str) -> Vec<(u8, CityCandidate)> {
         };
 
         if let Some(r) = rank {
-            if let (Ok(lat), Ok(lon)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) {
-                let primary_key_len = keys.split('|').next().map_or(0, |k| k.len());
-                scored.push((
-                    r,
-                    primary_key_len,
-                    CityCandidate {
-                        name: zh.to_string(),
-                        region: region.to_string(),
-                        lat,
-                        lon,
-                    },
-                ));
-            }
+            scored.push((r, row.primary_key_len, row));
         }
     }
 
-    scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.name.cmp(&b.2.name)));
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.zh.cmp(b.2.zh)));
     scored.truncate(30);
-    scored.into_iter().map(|(r, _, c)| (r, c)).collect()
+    scored
+        .into_iter()
+        .map(|(r, _, row)| {
+            (
+                r,
+                CityCandidate {
+                    name: row.zh.to_string(),
+                    region: row.region.to_string(),
+                    lat: row.lat,
+                    lon: row.lon,
+                },
+            )
+        })
+        .collect()
 }
 
 fn search_open_meteo(agent: &ureq::Agent, q: &str) -> Result<Vec<CityCandidate>, String> {
@@ -401,13 +454,15 @@ pub fn search_cities(agent: &ureq::Agent, query: &str) -> Result<Vec<CityCandida
 }
 
 fn localize_city_name(agent: &ureq::Agent, raw_city: &str) -> String {
-    if raw_city.is_ascii() && !raw_city.trim().is_empty() {
-        for &(cname, _, _) in &PRESET_CITIES {
-            if cname.eq_ignore_ascii_case(raw_city.trim()) {
-                return cname.to_string();
+    let trimmed = raw_city.trim();
+    if trimmed.is_ascii() && !trimmed.is_empty() {
+        let local = search_local_china_cities(trimmed);
+        if let Some((rank, cand)) = local.into_iter().next() {
+            if rank <= 1 {
+                return cand.name;
             }
         }
-        if let Ok(list) = search_cities(agent, raw_city) {
+        if let Ok(list) = search_open_meteo(agent, trimmed) {
             if let Some(first) = list.into_iter().next() {
                 return first.name;
             }
@@ -532,7 +587,7 @@ pub fn fetch_weather(agent: &ureq::Agent, lat: f64, lon: f64) -> Result<WeatherD
                         ts: epoch_secs(),
                     };
                     if let Ok(s) = serde_json::to_string(&cache) {
-                        let _ = fs::write(WEATHER_CACHE_PATH, s);
+                        atomic_write(WEATHER_CACHE_PATH, s);
                     }
                     return Ok(data);
                 }
@@ -560,36 +615,46 @@ pub struct BatteryInfo {
     pub label: String,
 }
 
+fn battery_supply_dir() -> Option<&'static Path> {
+    static BAT_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BAT_DIR
+        .get_or_init(|| {
+            let entries = fs::read_dir("/sys/class/power_supply").ok()?;
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if dir.join("capacity").exists() {
+                    return Some(dir);
+                }
+            }
+            None
+        })
+        .as_deref()
+}
+
 pub fn read_battery_info() -> BatteryInfo {
-    let Ok(entries) = fs::read_dir("/sys/class/power_supply") else {
+    let Some(dir) = battery_supply_dir() else {
         return BatteryInfo {
             percent: None,
             charging: false,
             label: "--%".to_string(),
         };
     };
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        let cap_path = dir.join("capacity");
-        if Path::new(&cap_path).exists() {
-            if let Ok(cap) = fs::read_to_string(&cap_path) {
-                let cap = cap.trim();
-                let pct = cap.parse::<u8>().ok().map(|v| v.min(100));
-                let charging = fs::read_to_string(dir.join("status"))
-                    .map(|s| s.trim().eq_ignore_ascii_case("charging"))
-                    .unwrap_or(false);
-                let label = if charging {
-                    format!("{}%+", cap)
-                } else {
-                    format!("{}%", cap)
-                };
-                return BatteryInfo {
-                    percent: pct,
-                    charging,
-                    label,
-                };
-            }
-        }
+    if let Ok(cap) = fs::read_to_string(dir.join("capacity")) {
+        let cap = cap.trim();
+        let pct = cap.parse::<u8>().ok().map(|v| v.min(100));
+        let charging = fs::read_to_string(dir.join("status"))
+            .map(|s| s.trim().eq_ignore_ascii_case("charging"))
+            .unwrap_or(false);
+        let label = if charging {
+            format!("{}%+", cap)
+        } else {
+            format!("{}%", cap)
+        };
+        return BatteryInfo {
+            percent: pct,
+            charging,
+            label,
+        };
     }
     BatteryInfo {
         percent: None,
@@ -633,13 +698,18 @@ pub fn wmo_desc(code: i32) -> &'static str {
 }
 
 fn url_encode(s: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(s.len() * 3);
-    for b in s.as_bytes() {
+    for &b in s.as_bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*b as char)
+                out.push(b as char);
             }
-            _ => out.push_str(&format!("%{:02X}", b)),
+            _ => {
+                out.push('%');
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0x0F) as usize] as char);
+            }
         }
     }
     out

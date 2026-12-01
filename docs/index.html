@@ -1177,11 +1177,7 @@
 
               <div class="pet-stage" onclick="knockMuyu(event)">
                 <div class="pet-stage-top">
-                  <div class="pet-switcher" onclick="event.stopPropagation()">
-                    <button class="pet-chip active" data-pet="ox" onclick="setPet('ox')">牛马</button>
-                    <button class="pet-chip" data-pet="cat" onclick="setPet('cat')">小猫</button>
-                    <button class="pet-chip" data-pet="capybara" onclick="setPet('capybara')">水豚</button>
-                  </div>
+                  <div class="pet-switcher" id="pet-switcher" onclick="event.stopPropagation()"></div>
                   <div class="knock-bubble" id="knock-bubble">工资 +0.11元</div>
                 </div>
 
@@ -1340,10 +1336,12 @@
   </section>
 </main>
 
+<script src="./pets.js"></script>
 <script>
+  const PET_BUNDLE = window.INKBUDDY_PETS || { default: 'ox', pets: [] };
   const state = {
     heroMode: 'countdown', // countdown | salary
-    pet: 'ox', // ox | cat | capybara
+    pet: PET_BUNDLE.default || 'ox',
     earned: 453.49,
     knocks: 38,
     luck: 1,
@@ -1460,61 +1458,86 @@
   }
 
   /* ==================== 手绘矢量桌宠 & 木鱼 ==================== */
+  const PET_COLORS = {
+    paper: '#ffffff',
+    surface: '#f2f2f2',
+    surface_key: '#dadada',
+    ink: '#000000',
+    ink_sub: '#282828',
+    ink_muted: '#8c8c8c',
+    none: 'none'
+  };
+
+  function resolvePetColor(token, fallback = 'none') {
+    if (!token) return fallback;
+    const key = String(token).trim().toLowerCase();
+    return PET_COLORS[key] || token;
+  }
+
+  function renderPetSwitcher() {
+    const wrap = document.getElementById('pet-switcher');
+    if (!wrap) return;
+    const pets = PET_BUNDLE.pets || [];
+    wrap.innerHTML = pets.map(p => (
+      `<button class="pet-chip${p.id === state.pet ? ' active' : ''}" data-pet="${p.id}" onclick="setPet('${p.id}')">${p.name}</button>`
+    )).join('');
+  }
+
+  function petShapeToSvg(shape, isKnock) {
+    const when = shape.when || 'always';
+    if (when === 'idle' && isKnock) return '';
+    if (when === 'knock' && !isKnock) return '';
+
+    const fill = resolvePetColor(shape.fill, 'none');
+    const stroke = resolvePetColor(shape.stroke, 'none');
+    const sw = shape.stroke_width != null ? shape.stroke_width : 3.8;
+    const strokeAttr = stroke !== 'none'
+      ? `stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"`
+      : 'stroke="none"';
+
+    switch (shape.type) {
+      case 'round_rect':
+        return `<rect x="${shape.x}" y="${shape.y}" width="${shape.w}" height="${shape.h}" rx="${shape.r || 0}" fill="${fill}" ${strokeAttr}/>`;
+      case 'circle':
+        return `<circle cx="${shape.cx}" cy="${shape.cy}" r="${shape.r}" fill="${fill}" ${strokeAttr}/>`;
+      case 'ellipse':
+        return `<ellipse cx="${shape.cx}" cy="${shape.cy}" rx="${shape.rx}" ry="${shape.ry}" fill="${fill}" ${strokeAttr}/>`;
+      case 'line':
+        return `<line x1="${shape.x1}" y1="${shape.y1}" x2="${shape.x2}" y2="${shape.y2}" stroke="${resolvePetColor(shape.stroke, '#000000')}" stroke-width="${sw}" stroke-linecap="round"/>`;
+      case 'polygon': {
+        const pts = (shape.points || []).map(pt => `${pt[0]},${pt[1]}`).join(' ');
+        return `<polygon points="${pts}" fill="${fill}" ${strokeAttr}/>`;
+      }
+      case 'path':
+        return `<path d="${shape.d}" fill="${fill}" ${strokeAttr}/>`;
+      default:
+        return '';
+    }
+  }
+
   function renderPetSvg(strikeDown) {
     const svg = document.getElementById('pet-svg');
-    const stickEndY = strikeDown ? 104 : 84;
-    const malletY = strikeDown ? 98 : 78;
-    const rays = strikeDown
+    const isKnock = !!strikeDown;
+    const stickEndY = isKnock ? 104 : 84;
+    const malletY = isKnock ? 98 : 78;
+    const rays = isKnock
       ? `<line x1="382" y1="76" x2="365" y2="56"/><line x1="406" y1="70" x2="406" y2="44"/><line x1="430" y1="76" x2="447" y2="56"/>`
       : '';
 
-    let pet = '';
-    if (state.pet === 'ox') {
-      pet = `
-        <path d="M126 52c-10-16-4-28 6-30 2 14 10 20 18 22" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
-        <path d="M214 52c10-16 4-28-6-30-2 14-10 20-18 22" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
-        <ellipse cx="110" cy="70" rx="14" ry="8" fill="#fff" stroke="#000" stroke-width="4"/>
-        <ellipse cx="230" cy="70" rx="14" ry="8" fill="#fff" stroke="#000" stroke-width="4"/>
-        <rect x="116" y="42" width="108" height="80" rx="28" fill="#fff" stroke="#000" stroke-width="4.5"/>
-        <path d="M140 72l8-9 8 9M184 72l8-9 8 9" fill="none" stroke="#000" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <rect x="140" y="88" width="60" height="28" rx="14" fill="#fff" stroke="#000" stroke-width="3.8"/>
-        <circle cx="158" cy="102" r="3.5" fill="#000"/><circle cx="182" cy="102" r="3.5" fill="#000"/>
-        <rect x="130" y="122" width="80" height="58" rx="22" fill="#fff" stroke="#000" stroke-width="4.5"/>
-        <polygon points="170,132 162,152 170,168 178,152" fill="#000"/>
-        <path d="M130 144c-18 0-28-14-24-30" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round"/>
-        <rect x="142" y="176" width="22" height="12" rx="6" fill="#000"/>
-        <rect x="176" y="176" width="22" height="12" rx="6" fill="#000"/>
-      `;
-    } else if (state.pet === 'cat') {
-      pet = `
-        <polygon points="124,52 122,18 152,38" fill="#fff" stroke="#000" stroke-width="4.5" stroke-linejoin="round"/>
-        <polygon points="216,52 218,18 188,38" fill="#fff" stroke="#000" stroke-width="4.5" stroke-linejoin="round"/>
-        <rect x="118" y="38" width="104" height="82" rx="34" fill="#fff" stroke="#000" stroke-width="4.5"/>
-        <circle cx="152" cy="72" r="5" fill="#000"/><circle cx="188" cy="72" r="5" fill="#000"/>
-        <path d="M164 88l6-5 6 5" fill="none" stroke="#000" stroke-width="3.6" stroke-linecap="round"/>
-        <path d="M104 78h22M104 88h22M214 78h22M214 88h22" stroke="#000" stroke-width="3.2" stroke-linecap="round"/>
-        <rect x="132" y="120" width="76" height="60" rx="28" fill="#fff" stroke="#000" stroke-width="4.5"/>
-        <circle cx="170" cy="130" r="8" fill="#dadada" stroke="#000" stroke-width="3.2"/>
-        <path d="M132 168c-26 4-32-24-22-44" fill="none" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
-      `;
-    } else {
-      pet = `
-        <circle cx="170" cy="28" r="14" fill="#fff" stroke="#000" stroke-width="4"/>
-        <path d="M170 14c4-6 10-8 14-6" fill="none" stroke="#000" stroke-width="3.8" stroke-linecap="round"/>
-        <circle cx="128" cy="54" r="11" fill="#fff" stroke="#000" stroke-width="4"/>
-        <circle cx="212" cy="54" r="11" fill="#fff" stroke="#000" stroke-width="4"/>
-        <rect x="120" y="42" width="100" height="78" rx="30" fill="#fff" stroke="#000" stroke-width="4.5"/>
-        <path d="M142 72l8-8 8 8M182 72l8-8 8 8" fill="none" stroke="#000" stroke-width="4" stroke-linecap="round"/>
-        <rect x="150" y="84" width="40" height="26" rx="13" fill="#fff" stroke="#000" stroke-width="3.6"/>
-        <line x1="163" y1="93" x2="163" y2="101" stroke="#000" stroke-width="3.5" stroke-linecap="round"/>
-        <line x1="177" y1="93" x2="177" y2="101" stroke="#000" stroke-width="3.5" stroke-linecap="round"/>
-        <rect x="126" y="120" width="88" height="64" rx="28" fill="#fff" stroke="#000" stroke-width="4.5"/>
-      `;
-    }
+    const pets = PET_BUNDLE.pets || [];
+    const asset = pets.find(p => p.id === state.pet) || pets[0];
+    const petOriginX = 170;
+    const petOriginY = 108 + (isKnock && asset ? (asset.knock_bob || 0) : 0);
+    const petShapes = asset
+      ? asset.shapes.map(s => petShapeToSvg(s, isKnock)).join('')
+      : '';
+    const handOffset = (asset && asset.hand) || [56, 22];
+    const handX = petOriginX + handOffset[0];
+    const handY = petOriginY + handOffset[1];
 
     svg.innerHTML = `
       <rect x="52" y="184" width="436" height="16" rx="8" fill="#ececec"/>
-      ${pet}
+      <g transform="translate(${petOriginX}, ${petOriginY})">${petShapes}</g>
       <!-- 坐垫 -->
       <rect x="334" y="164" width="144" height="24" rx="10" fill="#dadada" stroke="#000" stroke-width="4"/>
       <!-- 木鱼 -->
@@ -1522,9 +1545,8 @@
       <path d="M376 112c16-6 44-6 60 0" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"/>
       <line x1="340" y1="142" x2="416" y2="142" stroke="#000" stroke-width="4.5" stroke-linecap="round"/>
       <circle cx="422" cy="142" r="7" fill="#000"/>
-      <!-- 手臂与木鱼槌 -->
-      <ellipse cx="212" cy="144" rx="11" ry="8" fill="#fff" stroke="#000" stroke-width="3.8"/>
-      <line x1="218" y1="142" x2="394" y2="${stickEndY}" stroke="#000" stroke-width="5" stroke-linecap="round"/>
+      <!-- 木鱼槌 -->
+      <line x1="${handX}" y1="${handY}" x2="394" y2="${stickEndY}" stroke="#000" stroke-width="5" stroke-linecap="round"/>
       <circle cx="398" cy="${malletY}" r="9" fill="#000"/>
       <g stroke="#000" stroke-width="4" stroke-linecap="round">${rays}</g>
     `;
@@ -1825,6 +1847,7 @@
   }
 
   renderChart();
+  renderPetSwitcher();
   renderPetSvg(true);
 </script>
 </body>
