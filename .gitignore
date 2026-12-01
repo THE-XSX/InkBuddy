@@ -1,0 +1,35 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Release packages
+*.tgz
+
+# Local UI dumps and test screenshots
+*.png
+/ui_shots/
+/ui_test_out/
+
+# Local runtime config and cache files
+weather_config.json
+loc_cache.json
+weather_cache.json
+work_stats.json
+
+# Environment and secrets
+.env
+.env.*
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db

@@ -1,0 +1,236 @@
+#[cfg(unix)]
+mod imp {
+    use std::fs::{File, OpenOptions};
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    use std::time::Instant;
+
+    use super::InputMsg;
+    use crate::render::{HEIGHT, WIDTH};
+
+    pub const EVENT_TOUCH: &str = "/dev/input/event1";
+    pub const EVENT_KEYS: &str = "/dev/input/event0";
+
+    const EV_KEY: u16 = 0x01;
+    const EV_ABS: u16 = 0x03;
+    const KEY_POWER: u16 = 116;
+    const BTN_TOUCH: u16 = 0x14A;
+
+    const ABS_X: u16 = 0x00;
+    const ABS_Y: u16 = 0x01;
+    const ABS_MT_POSITION_X: u16 = 0x35;
+    const ABS_MT_POSITION_Y: u16 = 0x36;
+    const ABS_MT_TRACKING_ID: u16 = 0x39;
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct InputEvent {
+        tv_sec: libc::c_long,
+        tv_usec: libc::c_long,
+        etype: u16,
+        code: u16,
+        value: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct InputAbsInfo {
+        value: i32,
+        minimum: i32,
+        maximum: i32,
+        fuzz: i32,
+        flat: i32,
+        resolution: i32,
+    }
+
+    fn get_abs_max(fd: i32, axis: u16) -> i32 {
+        let mut info = InputAbsInfo::default();
+        let req: libc::c_ulong = 0x8018_4540 + (axis as libc::c_ulong);
+        let rc = unsafe { libc::ioctl(fd, req as _, &mut info as *mut InputAbsInfo) };
+        if rc == 0 {
+            info.maximum
+        } else {
+            0
+        }
+    }
+
+    fn raw_to_screen(rx: i32, ry: i32, max_x: i32, max_y: i32) -> (u32, u32) {
+        let nx = (rx as f32) / (max_x.max(1) as f32);
+        let ny = (ry as f32) / (max_y.max(1) as f32);
+        let sx = ((1.0 - ny) * (WIDTH as f32)) as i32;
+        let sy = (nx * (HEIGHT as f32)) as i32;
+        (
+            sx.clamp(0, (WIDTH as i32) - 1) as u32,
+            sy.clamp(0, (HEIGHT as i32) - 1) as u32,
+        )
+    }
+
+    fn drain_events(file: &mut File, out: &mut Vec<InputEvent>) {
+        let ev_size = std::mem::size_of::<InputEvent>();
+        let mut buf = [0u8; 512];
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let count = n / ev_size;
+                    for i in 0..count {
+                        let ev = unsafe {
+                            std::ptr::read_unaligned(buf.as_ptr().add(i * ev_size) as *const InputEvent)
+                        };
+                        out.push(ev);
+                    }
+                    if n < buf.len() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+    }
+
+    pub fn run_event_loop<F>(mut on_msg: F)
+    where
+        F: FnMut(InputMsg) -> bool,
+    {
+        let Ok(mut f_touch) = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(EVENT_TOUCH)
+        else {
+            return;
+        };
+
+        let mut f_keys = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(EVENT_KEYS)
+            .ok();
+
+        let mut max_x = get_abs_max(f_touch.as_raw_fd(), ABS_MT_POSITION_X);
+        if max_x <= 0 {
+            max_x = get_abs_max(f_touch.as_raw_fd(), ABS_X);
+        }
+        if max_x <= 0 {
+            max_x = 1024;
+        }
+
+        let mut max_y = get_abs_max(f_touch.as_raw_fd(), ABS_MT_POSITION_Y);
+        if max_y <= 0 {
+            max_y = get_abs_max(f_touch.as_raw_fd(), ABS_Y);
+        }
+        if max_y <= 0 {
+            max_y = 758;
+        }
+
+        let mut rx = 0i32;
+        let mut ry = 0i32;
+        let mut touch_down = false;
+        let mut last_tap = Instant::now() - std::time::Duration::from_secs(2);
+        let mut events = Vec::with_capacity(64);
+
+        loop {
+            let mut pfds = [
+                libc::pollfd {
+                    fd: f_touch.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: f_keys.as_ref().map(|f| f.as_raw_fd()).unwrap_or(-1),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            let nfds = if f_keys.is_some() { 2 } else { 1 };
+            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, 500) };
+            if rc < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                break;
+            }
+            if rc == 0 {
+                if !on_msg(InputMsg::Tick) {
+                    return;
+                }
+                continue;
+            }
+
+            if let Some(ref mut fk) = f_keys {
+                if (pfds[1].revents & libc::POLLIN) != 0 {
+                    events.clear();
+                    drain_events(fk, &mut events);
+                    for ev in &events {
+                        if ev.etype == EV_KEY && ev.code == KEY_POWER && ev.value == 0 {
+                            let _ = on_msg(InputMsg::PowerKey);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (pfds[0].revents & libc::POLLIN) != 0 {
+                events.clear();
+                drain_events(&mut f_touch, &mut events);
+                for ev in &events {
+                    let mut released = false;
+                    if ev.etype == EV_ABS {
+                        match ev.code {
+                            ABS_MT_POSITION_X | ABS_X => rx = ev.value,
+                            ABS_MT_POSITION_Y | ABS_Y => ry = ev.value,
+                            ABS_MT_TRACKING_ID => {
+                                if ev.value >= 0 {
+                                    touch_down = true;
+                                } else if touch_down {
+                                    touch_down = false;
+                                    released = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    } else if ev.etype == EV_KEY && ev.code == BTN_TOUCH {
+                        if ev.value == 1 {
+                            touch_down = true;
+                        } else if ev.value == 0 && touch_down {
+                            touch_down = false;
+                            released = true;
+                        }
+                    }
+
+                    if released {
+                        if last_tap.elapsed().as_millis() < 140 {
+                            continue;
+                        }
+                        last_tap = Instant::now();
+                        let (sx, sy) = raw_to_screen(rx, ry, max_x, max_y);
+                        if !on_msg(InputMsg::Tap(sx, sy)) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod imp {
+    use super::InputMsg;
+    pub fn run_event_loop<F>(_on_msg: F)
+    where
+        F: FnMut(InputMsg) -> bool,
+    {
+    }
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+pub enum InputMsg {
+    Tap(u32, u32),
+    PowerKey,
+    Tick,
+}
+
+pub use imp::run_event_loop;

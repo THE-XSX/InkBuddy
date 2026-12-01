@@ -1,0 +1,1759 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>InkBuddy · 墨捏牛 · 墨水屏显示效果调优预览 (758×1024)</title>
+<style>
+  :root {
+    --ink: #000000;
+    --ink-sub: #242424;
+    --ink-muted: #404040;
+    --ink-disabled: #989898;
+    --paper: #FFFFFF;
+    --surface: #F2F2F2;
+    --surface-alt: #F6F6F6;
+    --surface-tray: #EAEAEA;
+    --surface-key: #DADADA;
+    --line-light: #CCCCCC;
+
+    --font-sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    --dev-w: 758px;
+    --dev-h: 1024px;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background: #1f2124;
+    font-family: var(--font-sans);
+    color: var(--ink);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-bottom: 32px;
+  }
+
+  /* ==================== 外部调试工具栏（非设备 UI） ==================== */
+  .dev-toolbar {
+    width: 100%;
+    background: #141517;
+    border-bottom: 1px solid #30343a;
+    padding: 10px 18px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 18px;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    color: #e0e0e0;
+    font-size: 13px;
+  }
+  .dev-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .dev-label {
+    color: #9399a3;
+    font-size: 12px;
+    margin-right: 2px;
+  }
+  .dev-btn {
+    background: #272a30;
+    color: #e6e6e6;
+    border: 1px solid #42464f;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .dev-btn:hover { background: #363a42; }
+  .dev-btn.active {
+    background: #ffffff;
+    color: #000000;
+    border-color: #ffffff;
+    font-weight: 700;
+  }
+
+  .stage {
+    flex: 1;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 22px 16px 0;
+    width: 100%;
+  }
+
+  .eink-bezel {
+    background: #dcdad3;
+    padding: 18px;
+    border-radius: 26px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), inset 0 1px 2px rgba(255, 255, 255, 0.7);
+    transform-origin: top center;
+    transition: transform 0.18s ease;
+  }
+
+  .eink-screen {
+    width: var(--dev-w);
+    height: var(--dev-h);
+    background: var(--paper);
+    border: 2px solid #222;
+    border-radius: 4px;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  /* 模拟 Kobo 墨水屏对比度（略微去饱和 & 纯白偏暖纸感可选） */
+  .eink-screen.eink-tone {
+    filter: grayscale(100%) contrast(1.06);
+  }
+  .eink-screen.flashing {
+    filter: invert(1);
+  }
+
+  .page {
+    display: none;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    padding: 16px 22px 24px;
+  }
+  .page.active {
+    display: flex;
+  }
+
+  /* ==================== 通用按钮 ==================== */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    font-family: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    border: none;
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    height: 56px;
+    font-size: 24px;
+    line-height: 1;
+  }
+  .btn:active {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .btn-primary {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .btn-primary:active {
+    background: #333;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .section-title {
+    font-size: 25px;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+  }
+  .section-sub {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink-sub);
+    display: inline-flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  /* =========================================================
+     页面一：今日天气主界面 (758x1024)
+     ========================================================= */
+  .weather-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding-bottom: 12px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .city-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .city-name {
+    font-size: 42px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .city-switch-btn {
+    height: 40px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 20px;
+    background: var(--surface);
+    font-family: inherit;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .date-meta {
+    margin-top: 8px;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+  .status-right {
+    text-align: right;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    padding-top: 2px;
+  }
+  .battery-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 22px;
+    font-weight: 800;
+  }
+  .update-time {
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+
+  /* Hero 区 */
+  .hero-block {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 2px 18px;
+  }
+  .hero-left {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .temp-huge {
+    display: flex;
+    align-items: flex-start;
+    line-height: 0.9;
+  }
+  .temp-val {
+    font-size: 142px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+  }
+  .temp-unit {
+    font-size: 44px;
+    font-weight: 800;
+    margin-top: 10px;
+    margin-left: 2px;
+  }
+  .hero-details {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-left: 2.5px solid var(--ink);
+    padding-left: 18px;
+  }
+  .hero-cond {
+    font-size: 38px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+  .hero-stat {
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .hero-icon-wrap {
+    padding-right: 4px;
+  }
+
+  /* 4 列指标条（3种分区勾勒风格切换） */
+  .metrics-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border-radius: 14px;
+    margin-bottom: 18px;
+    background: var(--surface);
+    padding: 14px 0;
+  }
+  .metric-cell {
+    padding: 0 12px;
+    border-right: 1.2px solid var(--line-light);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .metric-cell:last-child { border-right: none; }
+  .metric-label {
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--ink-sub);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .metric-value {
+    font-size: 33px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .metric-value.compact {
+    font-size: 25px;
+    padding-top: 4px;
+  }
+
+  /* 24 小时趋势图 */
+  .chart-section {
+    margin-bottom: 18px;
+  }
+  .chart-box {
+    border-radius: 14px;
+    padding: 10px 8px 6px;
+    background: var(--surface-alt);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend-line {
+    width: 20px;
+    height: 3.5px;
+    background: var(--ink);
+    display: inline-block;
+  }
+  .legend-hatch {
+    width: 18px;
+    height: 13px;
+    border: 1.4px solid var(--ink);
+    border-radius: 1.5px;
+    display: inline-block;
+    background: repeating-linear-gradient(
+      -45deg,
+      #000,
+      #000 1.6px,
+      #fff 1.6px,
+      #fff 4.4px
+    );
+  }
+
+  /* 紧凑未来 5 日预报 */
+  .forecast-section {
+    margin-bottom: auto;
+  }
+  .forecast-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+  }
+  .day-card {
+    border-radius: 12px;
+    padding: 10px 8px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    background: var(--surface-alt);
+    height: 150px;
+    justify-content: space-between;
+  }
+  .day-card.today {
+    background: var(--surface);
+    border: 2px solid var(--ink);
+  }
+  .day-head {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .day-name {
+    font-size: 22px;
+    font-weight: 800;
+  }
+  .day-date {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+  .day-icon {
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .day-temps {
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .day-temps .low {
+    color: var(--ink-sub);
+    font-size: 22px;
+    font-weight: 700;
+  }
+
+  /* 底部操作栏 */
+  .weather-footer {
+    margin-top: 14px;
+    padding-top: 16px;
+    border-top: 1.2px solid var(--line-light);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .auto-refresh-hint {
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+
+  /* =========================================================
+     页面三：全屏时钟 + 日期
+     ========================================================= */
+  .clock-page {
+    cursor: pointer;
+    justify-content: space-between;
+    padding: 26px 28px 34px;
+  }
+  .clock-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+  .clock-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 36px;
+  }
+  .clock-time-inline {
+    font-size: 226px;
+    font-weight: 800;
+    line-height: 0.92;
+    letter-spacing: -0.04em;
+    color: var(--ink);
+  }
+  .clock-time-stacked {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    line-height: 0.86;
+    font-size: 280px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    color: var(--ink);
+  }
+  .clock-time-stacked .min-row {
+    color: var(--ink-sub);
+  }
+  .clock-page.stacked .clock-time-inline { display: none; }
+  .clock-page.stacked .clock-time-stacked { display: flex; }
+
+  .clock-date-card {
+    width: 100%;
+    border-radius: 18px;
+    background: var(--surface);
+    padding: 26px 28px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .clock-date-text {
+    font-size: 38px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .clock-weekday-text {
+    font-size: 34px;
+    font-weight: 800;
+    color: var(--ink-sub);
+  }
+  .clock-weather-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+  .clock-hint {
+    text-align: center;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink-muted);
+  }
+
+  /* ==================== 备选勾勒风格变体 ==================== */
+  /* 风格 B（杂志眉标线风）：白底 + 顶部短粗眉标 + 细线 */
+  .style-editorial .metrics-strip {
+    background: var(--paper);
+    border-radius: 0;
+    border-top: 2px solid var(--ink);
+    border-bottom: 1.2px solid var(--line-light);
+  }
+  .style-editorial .metric-cell {
+    border-right: none;
+  }
+  .style-editorial .chart-box {
+    background: var(--paper);
+    border-radius: 0;
+    border-top: 1.5px solid var(--ink);
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .style-editorial .day-card {
+    background: var(--paper);
+    border-radius: 0;
+    border-top: 1.5px solid var(--line-light);
+  }
+  .style-editorial .day-card.today {
+    border: none;
+    border-top: 3.5px solid var(--ink);
+    background: var(--surface);
+    border-radius: 0 0 10px 10px;
+  }
+
+  /* 风格 C（轻量浅灰细线框）：极细 #CCCCCC 线框 + 纯白底，几乎零灰阶污染 */
+  .style-hairline .metrics-strip {
+    background: var(--paper);
+    border: 1.2px solid var(--line-light);
+  }
+  .style-hairline .chart-box {
+    background: var(--paper);
+    border: 1.2px solid var(--line-light);
+  }
+  .style-hairline .day-card {
+    background: var(--paper);
+    border: 1.2px solid var(--line-light);
+  }
+  .style-hairline .day-card.today {
+    background: var(--surface);
+    border: 2px solid var(--ink);
+  }
+
+  /* =========================================================
+     页面二：城市与定位设置
+     ========================================================= */
+  .settings-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 14px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .settings-title {
+    font-size: 34px;
+    font-weight: 800;
+  }
+  .btn-cancel {
+    width: 110px;
+    height: 44px;
+    font-size: 21px;
+    border-radius: 10px;
+  }
+
+  .segmented {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-radius: 10px;
+    padding: 4px;
+    gap: 4px;
+    margin: 14px 0 16px;
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .seg-tab {
+    height: 50px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink);
+    font-size: 23px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .seg-tab.active {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .tab-panel {
+    display: none;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .tab-panel.active {
+    display: flex;
+  }
+
+  /* Tab A: IP 自动定位 */
+  .ip-card {
+    border-radius: 14px;
+    padding: 22px 24px;
+    background: var(--surface);
+    margin-bottom: 18px;
+  }
+  .style-hairline .ip-card {
+    background: var(--paper);
+    border: 1.2px solid var(--line-light);
+  }
+  .ip-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 18px;
+    border-bottom: 1.4px solid var(--line-light);
+    margin-bottom: 16px;
+  }
+  .ip-hero-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .ip-icon-badge {
+    width: 60px;
+    height: 60px;
+    border-radius: 14px;
+    background: var(--paper);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .ip-status-title {
+    font-size: 30px;
+    font-weight: 800;
+    margin-bottom: 4px;
+  }
+  .ip-status-sub {
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+  .ip-active-tag {
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+    padding: 6px 14px;
+    border-radius: 99px;
+    font-size: 18px;
+    font-weight: 800;
+  }
+
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 13px 0;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .kv-key { color: var(--ink-sub); }
+  .kv-val { font-weight: 800; color: var(--ink); }
+  .kv-val.mono { font-family: var(--font-mono); font-size: 21px; }
+
+  .ip-cta {
+    width: 100%;
+    height: 66px;
+    font-size: 24px;
+    margin-bottom: 28px;
+  }
+  .ip-tip-box {
+    border-left: 4px solid var(--line-light);
+    padding: 4px 0 4px 18px;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.65;
+    color: var(--ink-sub);
+  }
+  .ip-tip-box strong { color: var(--ink); }
+
+  /* Tab B: 手动输入城市 */
+  .search-bar {
+    display: flex;
+    align-items: center;
+    height: 60px;
+    border: 2px solid var(--ink);
+    border-radius: 10px;
+    padding: 0 10px 0 16px;
+    gap: 12px;
+    background: var(--paper);
+    margin-bottom: 14px;
+    flex-shrink: 0;
+  }
+  .search-display {
+    flex: 1;
+    font-size: 28px;
+    font-weight: 800;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .search-display.placeholder {
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--ink-muted);
+  }
+  .cursor-bar {
+    display: inline-block;
+    width: 3px;
+    height: 28px;
+    background: var(--ink);
+    vertical-align: -4px;
+    margin-left: 2px;
+  }
+  .inline-clear-btn {
+    height: 40px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 8px;
+    background: var(--surface);
+    font-family: inherit;
+    font-size: 18px;
+    font-weight: 800;
+    cursor: pointer;
+    display: none;
+    align-items: center;
+    gap: 6px;
+  }
+  .inline-clear-btn.visible { display: inline-flex; }
+
+  .manual-middle {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin-bottom: 12px;
+  }
+  .middle-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    min-height: 28px;
+  }
+  .middle-hint {
+    font-size: 21px;
+    font-weight: 800;
+  }
+  .middle-sub {
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+  .text-link-btn {
+    border: none;
+    background: none;
+    font-family: inherit;
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    cursor: pointer;
+  }
+
+  .hot-cities-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+  }
+  .city-chip {
+    height: 74px;
+    border: none;
+    border-radius: 10px;
+    background: var(--surface);
+    font-family: inherit;
+    font-size: 26px;
+    font-weight: 800;
+    color: var(--ink);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .city-chip.selected {
+    border: 2.2px solid var(--ink);
+  }
+  .city-chip.selected::after {
+    content: "";
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+
+  .results-wrap {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+  .results-list {
+    border-top: 1.2px solid var(--line-light);
+    border-bottom: 1.2px solid var(--line-light);
+  }
+  .result-item {
+    width: 100%;
+    height: 62px;
+    padding: 0 10px;
+    border: none;
+    border-bottom: 1.2px solid var(--line-light);
+    background: var(--paper);
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    text-align: left;
+  }
+  .result-item:last-child { border-bottom: none; }
+  .result-main {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .result-city { font-size: 25px; font-weight: 800; }
+  .result-region { font-size: 19px; font-weight: 700; color: var(--ink-sub); }
+  .result-right { display: flex; align-items: center; gap: 14px; }
+  .result-coord { font-family: var(--font-mono); font-size: 17px; font-weight: 700; color: var(--ink-muted); }
+  .result-go { font-size: 19px; font-weight: 800; }
+
+  .empty-state {
+    border-radius: 12px;
+    background: var(--surface);
+    padding: 46px 20px;
+    text-align: center;
+    color: var(--ink-sub);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.7;
+  }
+  .empty-state strong { color: var(--ink); font-size: 24px; }
+
+  .pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: auto;
+    padding-top: 12px;
+  }
+  .page-btn {
+    width: 176px;
+    height: 52px;
+    font-size: 21px;
+    border-radius: 8px;
+  }
+  .page-btn:disabled {
+    background: transparent;
+    color: var(--ink-disabled);
+    cursor: not-allowed;
+  }
+  .page-indicator {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink-sub);
+  }
+
+  .keyboard-tray {
+    margin: 0 -22px -24px;
+    padding: 16px 18px 20px;
+    background: var(--surface-tray);
+    border-top: 1.5px solid var(--line-light);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .kb-row {
+    display: flex;
+    justify-content: center;
+    gap: 7px;
+  }
+  .kb-row.row-2 { padding: 0 26px; }
+  .kb-key {
+    flex: 1;
+    height: 60px;
+    border: none;
+    border-radius: 8px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 27px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .kb-key:active { background: var(--ink); color: var(--paper); }
+  .kb-key.fn { background: var(--surface-key); font-size: 22px; }
+  .kb-key.wide-bs { flex: 2.35; }
+  .kb-key.wide-clear { flex: 1.6; }
+  .kb-key.wide-space { flex: 4.4; font-size: 22px; }
+  .kb-key.wide-submit {
+    flex: 2.5;
+    background: var(--ink);
+    color: var(--paper);
+    font-size: 22px;
+  }
+
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 46px;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 12px 26px;
+    border-radius: 99px;
+    font-size: 20px;
+    font-weight: 700;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s;
+    white-space: nowrap;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- ==================== 外部预览调试栏 ==================== -->
+<div class="dev-toolbar">
+  <div class="dev-group">
+    <span class="dev-label">页面切换：</span>
+    <button class="dev-btn active" data-preset="weather" onclick="jumpPreset('weather')">1. 今日天气</button>
+    <button class="dev-btn" data-preset="clock" onclick="jumpPreset('clock')">2. 全屏时钟</button>
+    <button class="dev-btn" data-preset="ip" onclick="jumpPreset('ip')">3. IP 定位</button>
+    <button class="dev-btn" data-preset="manual-hot" onclick="jumpPreset('manual-hot')">4. 常用城市</button>
+    <button class="dev-btn" data-preset="manual-sixian" onclick="jumpPreset('manual-sixian')">5. 搜 Sixian(泗县)</button>
+    <button class="dev-btn" data-preset="manual-cheng" onclick="jumpPreset('manual-cheng')">6. 搜 Cheng(分页)</button>
+  </div>
+  <div class="dev-group">
+    <span class="dev-label">时钟版式：</span>
+    <button class="dev-btn active" id="clk-inline" onclick="setClockLayout('inline')">横排 15:36</button>
+    <button class="dev-btn" id="clk-stacked" onclick="setClockLayout('stacked')">竖排叠字</button>
+  </div>
+  <div class="dev-group">
+    <span class="dev-label">区域勾勒方案：</span>
+    <button class="dev-btn active" id="style-tonal" onclick="setFrameStyle('tonal')">A. 浅灰底块+少锚线</button>
+    <button class="dev-btn" id="style-editorial" onclick="setFrameStyle('editorial')">B. 杂志眉标细线风</button>
+    <button class="dev-btn" id="style-hairline" onclick="setFrameStyle('hairline')">C. 极细浅灰线框</button>
+  </div>
+  <div class="dev-group">
+    <button class="dev-btn active" id="scale-fit" onclick="setScale('fit')">适配窗口</button>
+    <button class="dev-btn" id="scale-100" onclick="setScale('100')">100% (758×1024)</button>
+  </div>
+</div>
+
+<!-- ==================== 墨水屏设备容器 ==================== -->
+<div class="stage">
+  <div class="eink-bezel" id="bezel">
+    <div class="eink-screen eink-tone style-tonal" id="screen">
+
+      <!-- ==================== 页面 1：今日天气主界面 ==================== -->
+      <section class="page active" id="page-weather">
+        <header class="weather-header">
+          <div>
+            <div class="city-row">
+              <h1 class="city-name" id="w-city-name">佛山市</h1>
+              <button class="city-switch-btn" onclick="openSettings()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>
+                切换城市
+              </button>
+            </div>
+            <div class="date-meta" id="w-date-meta">11月26日 周四  ·  IP 自动</div>
+          </div>
+
+          <div class="status-right">
+            <div class="battery-pill">
+              <svg width="32" height="17" viewBox="0 0 32 17" fill="none">
+                <rect x="1.5" y="1.5" width="25" height="14" rx="2.5" stroke="#000" stroke-width="2.2"/>
+                <rect x="4.5" y="4.5" width="12" height="8" rx="1" fill="#000"/>
+                <path d="M29 5.5v6" stroke="#000" stroke-width="2.4" stroke-linecap="round"/>
+              </svg>
+              <span>45%</span>
+            </div>
+            <div class="update-time" id="w-update-time">更新 20:50</div>
+          </div>
+        </header>
+
+        <!-- Hero 温度区 -->
+        <div class="hero-block">
+          <div class="hero-left">
+            <div class="temp-huge">
+              <span class="temp-val" id="w-temp">17</span>
+              <span class="temp-unit">°C</span>
+            </div>
+            <div class="hero-details">
+              <div class="hero-cond" id="w-cond">阴天</div>
+              <div class="hero-stat" id="w-feels">体感 16°</div>
+              <div class="hero-stat" id="w-range">最高 19° / 最低 12°</div>
+            </div>
+          </div>
+          <div class="hero-icon-wrap">
+            <svg width="114" height="90" viewBox="0 0 98 76" fill="none" stroke="#000" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M26 62h47a15 15 0 0 0 2.5-29.8A22 22 0 0 0 33 27.5a18 18 0 0 0-7 34.5Z"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- 4 列指标条 -->
+        <div class="metrics-strip">
+          <div class="metric-cell">
+            <span class="metric-label">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+              相对湿度
+            </span>
+            <span class="metric-value">64%</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+              风速
+            </span>
+            <span class="metric-value">5 km/h</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2"/></svg>
+              降水/UV
+            </span>
+            <span class="metric-value compact">67% · 5.8</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M17 18a5 5 0 0 0-10 0M12 9V2M4.22 10.22l1.42 1.42M1 18h2m18 0h2m-4.64-6.36 1.42-1.42M23 22H1"/></svg>
+              日出日落
+            </span>
+            <span class="metric-value compact">06:48-17:41</span>
+          </div>
+        </div>
+
+        <!-- 未来 24 小时趋势 -->
+        <div class="chart-section">
+          <div class="section-head">
+            <h2 class="section-title">未来 24 小时趋势</h2>
+            <div class="section-sub">
+              <span class="legend-item"><i class="legend-line"></i>气温</span>
+              <span class="legend-item"><i class="legend-hatch"></i>降水概率</span>
+            </div>
+          </div>
+          <div class="chart-box">
+            <svg id="trend-svg" viewBox="0 0 700 202" width="100%" height="202" style="display:block;">
+              <defs>
+                <pattern id="eink-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="1.6" />
+                </pattern>
+              </defs>
+              <line x1="16" y1="162" x2="684" y2="162" stroke="#CCCCCC" stroke-width="1.4"/>
+              <g id="chart-dynamic"></g>
+            </svg>
+          </div>
+        </div>
+
+        <!-- 紧凑 5 日预报 -->
+        <div class="forecast-section">
+          <div class="section-head">
+            <h2 class="section-title">未来 5 日预报</h2>
+            <span class="section-sub">最高 / 最低</span>
+          </div>
+          <div class="forecast-grid">
+            <div class="day-card today">
+              <div class="day-head"><span class="day-name">今天</span><span class="day-date">11/26</span></div>
+              <div class="day-icon">
+                <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 22h17a5.5 5.5 0 0 0 1-10.9A8 8 0 0 0 12.6 9.5 6.5 6.5 0 0 0 10 22Z"/>
+                  <path d="M14 26l-1.5 4M20 26l-1.5 4M25 26l-1.5 4"/>
+                </svg>
+              </div>
+              <div class="day-temps">19°<span class="low">/12°</span></div>
+            </div>
+            <div class="day-card">
+              <div class="day-head"><span class="day-name">明天</span><span class="day-date">11/27</span></div>
+              <div class="day-icon">
+                <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round">
+                  <circle cx="18" cy="18" r="6.5"/>
+                  <path d="M18 5v3M18 28v3M5 18h3M28 18h3M8.8 8.8l2.1 2.1M25.1 25.1l2.1 2.1M27.2 8.8l-2.1 2.1M10.9 25.1l-2.1 2.1"/>
+                </svg>
+              </div>
+              <div class="day-temps">24°<span class="low">/14°</span></div>
+            </div>
+            <div class="day-card">
+              <div class="day-head"><span class="day-name">周六</span><span class="day-date">11/28</span></div>
+              <div class="day-icon">
+                <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 24h17a5.5 5.5 0 0 0 1-10.9A8 8 0 0 0 12.6 11.5 6.5 6.5 0 0 0 10 24Z"/>
+                </svg>
+              </div>
+              <div class="day-temps">25°<span class="low">/15°</span></div>
+            </div>
+            <div class="day-card">
+              <div class="day-head"><span class="day-name">周日</span><span class="day-date">11/29</span></div>
+              <div class="day-icon">
+                <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15 11.5a4.8 4.8 0 1 1 6.7 4.4"/>
+                  <path d="M16 4.5v2M8.5 7.5l1.4 1.4M23.5 7.5l-1.4 1.4M6 14h2"/>
+                  <path d="M11 26h16a4.8 4.8 0 0 0 .8-9.5 6.8 6.8 0 0 0-13.1-1.3A5.5 5.5 0 0 0 11 26Z" fill="#fff"/>
+                </svg>
+              </div>
+              <div class="day-temps">24°<span class="low">/13°</span></div>
+            </div>
+            <div class="day-card">
+              <div class="day-head"><span class="day-name">周一</span><span class="day-date">11/30</span></div>
+              <div class="day-icon">
+                <svg width="46" height="46" viewBox="0 0 36 36" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 24h17a5.5 5.5 0 0 0 1-10.9A8 8 0 0 0 12.6 11.5 6.5 6.5 0 0 0 10 24Z"/>
+                </svg>
+              </div>
+              <div class="day-temps">23°<span class="low">/15°</span></div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="weather-footer">
+          <button class="btn" style="width: 210px;" onclick="refreshWeather()">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            刷新天气
+          </button>
+          <button class="btn" style="width: 170px;" onclick="openClock()" title="进入全屏时钟">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+            时钟
+          </button>
+          <button class="btn btn-primary" style="width: 210px;" onclick="showToast('已返回阅读界面')">
+            返回阅读
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+          </button>
+        </footer>
+      </section>
+
+      <!-- ==================== 页面 3：全屏时钟 + 日期 ==================== -->
+      <section class="page clock-page" id="page-clock" onclick="closeClock()">
+        <header class="clock-topbar">
+          <span id="c-loc-summary">佛山市 · 17°C 阴天</span>
+          <div class="battery-pill">
+            <svg width="32" height="17" viewBox="0 0 32 17" fill="none">
+              <rect x="1.5" y="1.5" width="25" height="14" rx="2.5" stroke="#000" stroke-width="2.2"/>
+              <rect x="4.5" y="4.5" width="12" height="8" rx="1" fill="#000"/>
+              <path d="M29 5.5v6" stroke="#000" stroke-width="2.4" stroke-linecap="round"/>
+            </svg>
+            <span>45%</span>
+          </div>
+        </header>
+
+        <div class="clock-main">
+          <div class="clock-time-inline" id="c-time-inline">15:36</div>
+          <div class="clock-time-stacked">
+            <span id="c-hour">15</span>
+            <span class="min-row" id="c-min">36</span>
+          </div>
+
+          <div class="clock-date-card">
+            <span class="clock-date-text" id="c-date">2026年 11月27日</span>
+            <span class="clock-weekday-text" id="c-weekday">星期五</span>
+          </div>
+
+          <div class="clock-weather-pill" id="c-weather-line">
+            <svg width="34" height="28" viewBox="0 0 98 76" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M26 62h47a15 15 0 0 0 2.5-29.8A22 22 0 0 0 33 27.5a18 18 0 0 0-7 34.5Z"/>
+            </svg>
+            <span id="c-weather-detail">今日 12° – 19° · 体感 16°</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 页面 2：城市与定位设置 ==================== -->
+      <section class="page" id="page-settings">
+        <header class="settings-header">
+          <h1 class="settings-title">城市与定位设置</h1>
+          <button class="btn btn-cancel" onclick="closeSettings()">取消</button>
+        </header>
+
+        <div class="segmented">
+          <button class="seg-tab" id="tab-btn-ip" onclick="switchSettingsTab('ip')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1.3" fill="currentColor"/></svg>
+            IP 自动定位
+          </button>
+          <button class="seg-tab active" id="tab-btn-manual" onclick="switchSettingsTab('manual')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            手动输入城市
+          </button>
+        </div>
+
+        <!-- Tab A -->
+        <div class="tab-panel" id="panel-ip">
+          <div class="ip-card">
+            <div class="ip-hero">
+              <div class="ip-hero-left">
+                <div class="ip-icon-badge">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10z"/><circle cx="12" cy="11" r="2.5"/></svg>
+                </div>
+                <div>
+                  <div class="ip-status-title" id="ip-cur-city">佛山市</div>
+                  <div class="ip-status-sub">Wi-Fi 公网 IP 自动识别</div>
+                </div>
+              </div>
+              <span class="ip-active-tag" id="ip-mode-tag">当前生效中</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">当前经纬度</span>
+              <span class="kv-val mono" id="ip-cur-coord">23.0242° N, 113.1334° E</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">定位来源</span>
+              <span class="kv-val">Wi-Fi 公网 IP</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">刷新策略</span>
+              <span class="kv-val">每次刷新自动校准位置</span>
+            </div>
+          </div>
+
+          <button class="btn btn-primary ip-cta" onclick="applyIpLocation()">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+            立即通过 Wi-Fi IP 定位并应用
+          </button>
+
+          <div class="ip-tip-box">
+            <strong>说明：</strong>开启 IP 自动定位后，切换网络或出行时刷新天气即可自动更新城市。若使用代理或手机热点导致定位偏差，请切换至「手动输入城市」固定所在城市。
+          </div>
+        </div>
+
+        <!-- Tab B -->
+        <div class="tab-panel active" id="panel-manual">
+          <div class="search-bar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            <div class="search-display placeholder" id="search-display">输入拼音或英文城市名（如 Hangzhou）</div>
+            <button class="inline-clear-btn" id="inline-clear" onclick="clearInput()">✕ 清空</button>
+          </div>
+
+          <div class="manual-middle">
+            <div id="view-hot-cities">
+              <div class="middle-bar">
+                <span class="middle-hint">常用城市快捷切换</span>
+                <span class="middle-sub">可输入拼音搜全球</span>
+              </div>
+              <div class="hot-cities-grid" id="hot-cities-grid"></div>
+            </div>
+
+            <div id="view-search-results" class="results-wrap" style="display:none;">
+              <div class="middle-bar">
+                <span class="middle-hint" id="results-count-label">匹配结果</span>
+                <button class="text-link-btn" onclick="clearInput()">← 返回常用城市</button>
+              </div>
+              <div id="results-container"></div>
+              <div class="pagination-bar" id="pagination-bar">
+                <button class="btn page-btn" id="btn-prev-page" onclick="changePage(-1)">‹ 上一页</button>
+                <span class="page-indicator" id="page-indicator">第 1 / 2 页</span>
+                <button class="btn page-btn" id="btn-next-page" onclick="changePage(1)">下一页 ›</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="keyboard-tray">
+            <div class="kb-row">
+              <button class="kb-key" data-k="Q">Q</button>
+              <button class="kb-key" data-k="W">W</button>
+              <button class="kb-key" data-k="E">E</button>
+              <button class="kb-key" data-k="R">R</button>
+              <button class="kb-key" data-k="T">T</button>
+              <button class="kb-key" data-k="Y">Y</button>
+              <button class="kb-key" data-k="U">U</button>
+              <button class="kb-key" data-k="I">I</button>
+              <button class="kb-key" data-k="O">O</button>
+              <button class="kb-key" data-k="P">P</button>
+            </div>
+            <div class="kb-row row-2">
+              <button class="kb-key" data-k="A">A</button>
+              <button class="kb-key" data-k="S">S</button>
+              <button class="kb-key" data-k="D">D</button>
+              <button class="kb-key" data-k="F">F</button>
+              <button class="kb-key" data-k="G">G</button>
+              <button class="kb-key" data-k="H">H</button>
+              <button class="kb-key" data-k="J">J</button>
+              <button class="kb-key" data-k="K">K</button>
+              <button class="kb-key" data-k="L">L</button>
+            </div>
+            <div class="kb-row">
+              <button class="kb-key" data-k="Z">Z</button>
+              <button class="kb-key" data-k="X">X</button>
+              <button class="kb-key" data-k="C">C</button>
+              <button class="kb-key" data-k="V">V</button>
+              <button class="kb-key" data-k="B">B</button>
+              <button class="kb-key" data-k="N">N</button>
+              <button class="kb-key" data-k="M">M</button>
+              <button class="kb-key fn wide-bs" onclick="backspaceInput()">⌫ 退格</button>
+            </div>
+            <div class="kb-row">
+              <button class="kb-key fn wide-clear" onclick="clearInput()">清空</button>
+              <button class="kb-key wide-space" onclick="appendChar(' ')">空格</button>
+              <button class="kb-key wide-submit" onclick="runSearch()">搜索定位</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const state = {
+    city: '佛山市',
+    mode: 'ip',
+    inputText: '',
+    isSearching: false,
+    searchResults: [],
+    page: 1,
+    pageSize: 5,
+    scaleMode: 'fit',
+    frameStyle: 'tonal'
+  };
+
+  const hourlyData = [
+    { time: '20h', temp: 17, pop: 60 },
+    { time: '23h', temp: 19, pop: 45 },
+    { time: '02h', temp: 18, pop: 30 },
+    { time: '05h', temp: 17, pop: 20 },
+    { time: '08h', temp: 15, pop: 15 },
+    { time: '11h', temp: 14, pop: 10 },
+    { time: '14h', temp: 14, pop: 10 },
+    { time: '17h', temp: 17, pop: 5  },
+    { time: '20h', temp: 22, pop: 0  }
+  ];
+
+  const hotCities = [
+    { name: '北京', py: 'beijing', region: '北京, 中国', coord: '39.90,116.41', temp: 6, cond: '晴朗' },
+    { name: '上海', py: 'shanghai', region: '上海, 中国', coord: '31.22,121.46', temp: 13, cond: '多云' },
+    { name: '广州', py: 'guangzhou', region: '广东, 中国', coord: '23.13,113.27', temp: 18, cond: '阴天' },
+    { name: '深圳', py: 'shenzhen', region: '广东, 中国', coord: '22.55,114.07', temp: 19, cond: '局部多云' },
+    { name: '杭州', py: 'hangzhou', region: '浙江, 中国', coord: '30.29,120.16', temp: 12, cond: '多云' },
+    { name: '成都', py: 'chengdu', region: '四川, 成都市', coord: '30.57,104.07', temp: 14, cond: '阴天' },
+    { name: '南京', py: 'nanjing', region: '江苏, 南京市', coord: '32.06,118.78', temp: 11, cond: '晴朗' },
+    { name: '武汉', py: 'wuhan', region: '湖北, 武汉市', coord: '30.58,114.27', temp: 13, cond: '多云' },
+    { name: '西安', py: 'xian', region: '陕西, 西安市', coord: '34.26,108.93', temp: 9, cond: '晴朗' },
+    { name: '重庆', py: 'chongqing', region: '重庆, 中国', coord: '29.56,106.55', temp: 15, cond: '毛毛雨' },
+    { name: '苏州', py: 'suzhou', region: '江苏, 苏州市', coord: '31.30,120.60', temp: 12, cond: '多云' },
+    { name: '天津', py: 'tianjin', region: '天津, 中国', coord: '39.14,117.18', temp: 7, cond: '晴朗' },
+    { name: '长沙', py: 'changsha', region: '湖南, 长沙市', coord: '28.20,112.97', temp: 14, cond: '阴天' },
+    { name: '青岛', py: 'qingdao', region: '山东, 青岛市', coord: '36.06,120.38', temp: 10, cond: '大部晴朗' },
+    { name: '厦门', py: 'xiamen', region: '福建, 厦门市', coord: 24.48, coordStr: '24.48,118.08', temp: 20, cond: '多云' },
+    { name: '昆明', py: 'kunming', region: '云南, 昆明市', coord: '25.04,102.72', temp: 16, cond: '晴朗' },
+    { name: '哈尔滨', py: 'haerbin', region: '黑龙江, 哈尔滨市', coord: '45.75,126.65', temp: -8, cond: '小雪' },
+    { name: '沈阳', py: 'shenyang', region: '辽宁, 沈阳市', coord: '41.79,123.43', temp: -2, cond: '晴朗' },
+    { name: '香港', py: 'hongkong', region: '香港, 中国', coord: '22.28,114.17', temp: 20, cond: '局部多云' },
+    { name: '台北', py: 'taipei', region: '台湾, 台北市', coord: '25.05,121.53', temp: 21, cond: '毛毛雨' }
+  ];
+
+  const searchDatabase = [
+    ...hotCities.map(c => ({ ...c, coord: c.coordStr || c.coord })),
+    { name: '佛山市', py: 'foshan', region: '广东, 佛山市', coord: '23.03,113.12', temp: 17, cond: '阴天' },
+    { name: '泗县', py: 'sixian|si', region: '安徽, 宿州市', coord: '33.48,117.89', temp: 9, cond: '晴朗' },
+    { name: '凤阳', py: 'fengyang', region: '安徽, 滁州市', coord: '32.87,117.56', temp: 10, cond: '多云' },
+    { name: '成县', py: 'cheng|chengxian', region: '甘肃, 陇南市', coord: '33.74,105.73', temp: 8, cond: '多云' },
+    { name: '成华', py: 'chenghua', region: '四川, 成都市', coord: '30.66,104.10', temp: 14, cond: '阴天' },
+    { name: '承德', py: 'chengde', region: '河北, 承德市', coord: '40.97,117.94', temp: 3, cond: '晴朗' },
+    { name: '城固', py: 'chenggu', region: '陕西, 汉中市', coord: '33.16,107.33', temp: 11, cond: '多云' },
+    { name: '澄迈', py: 'chengmai', region: '海南, 澄迈县', coord: '19.74,110.01', temp: 24, cond: '大部晴朗' },
+    { name: '城口', py: 'chengkou', region: '重庆, 中国', coord: '31.95,108.66', temp: 10, cond: '阴天' }
+  ];
+
+  function renderChart() {
+    const g = document.getElementById('chart-dynamic');
+    const startX = 44, endX = 656;
+    const stepX = (endX - startX) / (hourlyData.length - 1);
+    const minT = 12, maxT = 23;
+    const topY = 38, botY = 98;
+    const baseLineY = 162;
+
+    let barsHtml = '', points = [], nodesHtml = '', xLabelsHtml = '';
+    hourlyData.forEach((d, idx) => {
+      const x = startX + idx * stepX;
+      const y = botY - ((d.temp - minT) / (maxT - minT)) * (botY - topY);
+      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+
+      if (d.pop > 0) {
+        const barH = Math.max(9, (d.pop / 100) * 38);
+        const barW = 28;
+        const barY = baseLineY - barH;
+        barsHtml += `
+          <rect x="${(x - barW / 2).toFixed(1)}" y="${barY.toFixed(1)}" width="${barW}" height="${barH.toFixed(1)}"
+                fill="url(#eink-hatch)" stroke="#000" stroke-width="1.4" rx="2"/>
+          <text x="${x.toFixed(1)}" y="${(barY - 6).toFixed(1)}" text-anchor="middle"
+                font-size="18" font-weight="800" fill="#000">${d.pop}%</text>
+        `;
+      }
+
+      nodesHtml += `
+        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="#fff" stroke="#000" stroke-width="2.8"/>
+        <text x="${x.toFixed(1)}" y="${(y - 14).toFixed(1)}" text-anchor="middle"
+              font-size="22" font-weight="800" fill="#000">${d.temp}°</text>
+      `;
+
+      xLabelsHtml += `
+        <text x="${x.toFixed(1)}" y="188" text-anchor="middle"
+              font-size="20" font-weight="800" fill="#000" font-family="ui-monospace, monospace">${d.time}</text>
+      `;
+    });
+
+    const polylineHtml = `<polyline points="${points.join(' ')}" fill="none" stroke="#000" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+    g.innerHTML = barsHtml + polylineHtml + nodesHtml + xLabelsHtml;
+  }
+
+  function renderHotCities() {
+    const grid = document.getElementById('hot-cities-grid');
+    grid.innerHTML = hotCities.map(c => `
+      <button class="city-chip ${state.city.startsWith(c.name) ? 'selected' : ''}"
+              onclick="selectCity('${c.name}', ${c.temp}, '${c.cond}')">
+        ${c.name}
+      </button>
+    `).join('');
+  }
+
+  function setFrameStyle(style) {
+    state.frameStyle = style;
+    const scr = document.getElementById('screen');
+    scr.classList.remove('style-tonal', 'style-editorial', 'style-hairline');
+    scr.classList.add('style-' + style);
+    ['tonal', 'editorial', 'hairline'].forEach(s => {
+      document.getElementById('style-' + s).classList.toggle('active', s === style);
+    });
+  }
+
+  function showPage(id) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    syncDevButtons();
+  }
+
+  function openClock() {
+    updateClockNow();
+    showPage('page-clock');
+    showToast('轻触屏幕任意位置切换到天气', 3000);
+  }
+  function closeClock() {
+    clearTimeout(toastTimer);
+    document.getElementById('toast').classList.remove('show');
+    showPage('page-weather');
+  }
+
+  function setClockLayout(layout) {
+    const page = document.getElementById('page-clock');
+    page.classList.toggle('stacked', layout === 'stacked');
+    document.getElementById('clk-inline').classList.toggle('active', layout === 'inline');
+    document.getElementById('clk-stacked').classList.toggle('active', layout === 'stacked');
+  }
+
+  function updateClockNow() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const wds = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+    document.getElementById('c-time-inline').textContent = `${hh}:${mm}`;
+    document.getElementById('c-hour').textContent = hh;
+    document.getElementById('c-min').textContent = mm;
+    document.getElementById('c-date').textContent = `${now.getFullYear()}年 ${now.getMonth() + 1}月${now.getDate()}日`;
+    document.getElementById('c-weekday').textContent = wds[now.getDay()];
+    const city = document.getElementById('w-city-name').textContent;
+    const temp = document.getElementById('w-temp').textContent;
+    const cond = document.getElementById('w-cond').textContent;
+    document.getElementById('c-loc-summary').textContent = `${city} · ${temp}°C ${cond}`;
+  }
+
+  function openSettings() {
+    renderHotCities();
+    showPage('page-settings');
+    switchSettingsTab(state.mode === 'ip' ? 'ip' : 'manual');
+  }
+  function closeSettings() { showPage('page-weather'); }
+
+  function switchSettingsTab(tab) {
+    document.getElementById('tab-btn-ip').classList.toggle('active', tab === 'ip');
+    document.getElementById('tab-btn-manual').classList.toggle('active', tab === 'manual');
+    document.getElementById('panel-ip').classList.toggle('active', tab === 'ip');
+    document.getElementById('panel-manual').classList.toggle('active', tab === 'manual');
+    syncDevButtons();
+  }
+
+  function updateSearchDisplay() {
+    const el = document.getElementById('search-display');
+    const clearBtn = document.getElementById('inline-clear');
+    if (state.inputText.length === 0) {
+      el.className = 'search-display placeholder';
+      el.textContent = '输入拼音或英文城市名（如 Hangzhou）';
+      clearBtn.classList.remove('visible');
+    } else {
+      el.className = 'search-display';
+      el.innerHTML = `${escapeHtml(state.inputText)}<span class="cursor-bar"></span>`;
+      clearBtn.classList.add('visible');
+    }
+  }
+
+  function appendChar(ch) {
+    if (state.inputText.length >= 24) return;
+    const next = (state.inputText.length === 0 || state.inputText.endsWith(' ')) ? ch.toUpperCase() : ch.toLowerCase();
+    state.inputText += next;
+    updateSearchDisplay();
+  }
+
+  function backspaceInput() {
+    if (!state.inputText) return;
+    state.inputText = state.inputText.slice(0, -1);
+    updateSearchDisplay();
+    if (state.isSearching) { state.isSearching = false; renderManualMiddle(); }
+  }
+
+  function clearInput() {
+    state.inputText = '';
+    state.isSearching = false;
+    state.page = 1;
+    updateSearchDisplay();
+    renderManualMiddle();
+    syncDevButtons();
+  }
+
+  function runSearch() {
+    const q = state.inputText.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    if (!q) { showToast('请先输入城市拼音或英文'); return; }
+    state.searchResults = searchDatabase.filter(item => item.py.split('|').some(k => k.includes(q)) || item.name.includes(q));
+    state.isSearching = true;
+    state.page = 1;
+    renderManualMiddle();
+    syncDevButtons();
+  }
+
+  function renderManualMiddle() {
+    const hotView = document.getElementById('view-hot-cities');
+    const resView = document.getElementById('view-search-results');
+    if (!state.isSearching) {
+      hotView.style.display = 'block';
+      resView.style.display = 'none';
+      return;
+    }
+    hotView.style.display = 'none';
+    resView.style.display = 'flex';
+
+    const total = state.searchResults.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+    state.page = Math.min(state.page, totalPages);
+    document.getElementById('results-count-label').textContent = `匹配结果（${total} 条）`;
+
+    const container = document.getElementById('results-container');
+    const pagBar = document.getElementById('pagination-bar');
+
+    if (total === 0) {
+      container.innerHTML = `<div class="empty-state"><strong>未找到「${escapeHtml(state.inputText)}」</strong><br/>请检查拼写，或返回常用城市</div>`;
+      pagBar.style.display = 'none';
+      return;
+    }
+
+    pagBar.style.display = 'flex';
+    const start = (state.page - 1) * state.pageSize;
+    const pageItems = state.searchResults.slice(start, start + state.pageSize);
+    container.innerHTML = `
+      <div class="results-list">
+        ${pageItems.map(item => `
+          <button class="result-item" onclick="selectCity('${item.name}', ${item.temp}, '${item.cond}')">
+            <div class="result-main">
+              <span class="result-city">${item.name}</span>
+              <span class="result-region">${item.region}</span>
+            </div>
+            <div class="result-right">
+              <span class="result-coord">${item.coord}</span>
+              <span class="result-go">选择 →</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+    document.getElementById('page-indicator').textContent = `第 ${state.page} / ${totalPages} 页`;
+    document.getElementById('btn-prev-page').disabled = state.page <= 1;
+    document.getElementById('btn-next-page').disabled = state.page >= totalPages;
+  }
+
+  function changePage(delta) { state.page += delta; renderManualMiddle(); }
+
+  function selectCity(name, temp, cond) {
+    state.city = name;
+    state.mode = 'manual';
+    document.getElementById('w-city-name').textContent = name;
+    document.getElementById('w-date-meta').textContent = '11月26日 周四  ·  手动指定';
+    document.getElementById('w-temp').textContent = temp;
+    document.getElementById('w-feels').textContent = `体感 ${temp - 1}°`;
+    document.getElementById('w-range').textContent = `最高 ${temp + 3}° / 最低 ${temp - 4}°`;
+    document.getElementById('w-cond').textContent = cond;
+    document.getElementById('ip-mode-tag').textContent = '未启用';
+    showPage('page-weather');
+    showToast(`已切换城市：${name}`);
+  }
+
+  function applyIpLocation() {
+    state.city = '佛山市';
+    state.mode = 'ip';
+    document.getElementById('w-city-name').textContent = '佛山市';
+    document.getElementById('w-date-meta').textContent = '11月26日 周四  ·  IP 自动';
+    document.getElementById('w-temp').textContent = '17';
+    document.getElementById('w-feels').textContent = '体感 16°';
+    document.getElementById('w-range').textContent = '最高 19° / 最低 12°';
+    document.getElementById('w-cond').textContent = '阴天';
+    document.getElementById('ip-mode-tag').textContent = '当前生效中';
+    showPage('page-weather');
+    showToast('已通过 Wi-Fi IP 定位至佛山市');
+  }
+
+  function refreshWeather() {
+    const scr = document.getElementById('screen');
+    scr.classList.add('flashing');
+    setTimeout(() => {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      document.getElementById('w-update-time').textContent = `更新 ${hh}:${mm}`;
+      scr.classList.remove('flashing');
+      showToast('已全刷屏幕并刷新天气数据');
+    }, 100);
+  }
+
+  let toastTimer;
+  function showToast(msg, duration = 1800) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), duration);
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+  }
+
+  function jumpPreset(preset) {
+    if (preset === 'weather') {
+      showPage('page-weather');
+    } else if (preset === 'clock') {
+      openClock();
+    } else if (preset === 'ip') {
+      showPage('page-settings');
+      switchSettingsTab('ip');
+    } else if (preset === 'manual-hot') {
+      showPage('page-settings');
+      switchSettingsTab('manual');
+      clearInput();
+    } else if (preset === 'manual-sixian') {
+      showPage('page-settings');
+      switchSettingsTab('manual');
+      state.inputText = 'Sixian';
+      updateSearchDisplay();
+      state.searchResults = searchDatabase.filter(i => i.py.split('|').some(k => k.includes('sixian')));
+      state.isSearching = true;
+      state.page = 1;
+      renderManualMiddle();
+    } else if (preset === 'manual-cheng') {
+      showPage('page-settings');
+      switchSettingsTab('manual');
+      state.inputText = 'Cheng';
+      updateSearchDisplay();
+      state.searchResults = searchDatabase.filter(i => i.py.split('|').some(k => k.includes('cheng')));
+      state.isSearching = true;
+      state.page = 1;
+      renderManualMiddle();
+    }
+    syncDevButtons(preset);
+  }
+
+  function syncDevButtons(explicit) {
+    const isWeather = document.getElementById('page-weather').classList.contains('active');
+    const isClock = document.getElementById('page-clock').classList.contains('active');
+    const isIp = document.getElementById('panel-ip').classList.contains('active');
+    let cur = explicit || 'weather';
+    if (!explicit) {
+      if (isClock) {
+        cur = 'clock';
+      } else if (!isWeather) {
+        cur = isIp ? 'ip' : (state.isSearching ? (state.inputText.toLowerCase() === 'sixian' ? 'manual-sixian' : 'manual-cheng') : 'manual-hot');
+      }
+    }
+    document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b.dataset.preset === cur));
+  }
+
+  function setScale(mode) {
+    state.scaleMode = mode;
+    document.getElementById('scale-fit').classList.toggle('active', mode === 'fit');
+    document.getElementById('scale-100').classList.toggle('active', mode === '100');
+    applyScale();
+  }
+
+  function applyScale() {
+    const bezel = document.getElementById('bezel');
+    if (state.scaleMode === '100') {
+      bezel.style.transform = 'scale(1)';
+      bezel.style.marginBottom = '0';
+      return;
+    }
+    const availH = window.innerHeight - 100;
+    const availW = window.innerWidth - 40;
+    const ratio = Math.min(1, availH / 1064, availW / 800);
+    bezel.style.transform = `scale(${ratio.toFixed(3)})`;
+    bezel.style.marginBottom = `-${Math.round(1064 * (1 - ratio))}px`;
+  }
+
+  document.querySelectorAll('.kb-key[data-k]').forEach(btn => {
+    btn.addEventListener('click', () => appendChar(btn.dataset.k));
+  });
+  window.addEventListener('resize', applyScale);
+
+  renderChart();
+  renderHotCities();
+  updateSearchDisplay();
+  updateClockNow();
+  setInterval(updateClockNow, 15000);
+  applyScale();
+</script>
+</body>
+</html>
